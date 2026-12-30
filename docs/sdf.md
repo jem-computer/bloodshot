@@ -37,6 +37,33 @@ Distances are negative inside, positive outside. Mesh the field once with `sdf_m
 or `sdf_mesh_field_par`, then give `move result.mesh` to `Geometry3D.add`. Move the instance
 or camera for each frame. Changing the field itself requires another extraction.
 
+## Animate the field itself
+
+[Alloy](../src/examples/studies/alloy.blood) bakes one mesh per frame, so two drops can
+merge or a hole can open without matching vertices between frames. Each movement lasts
+48 frames at 24 fps. Bake one movement at a time to bound memory. The camera, lights and
+surface use the same phase, from 0 at frame 0 to 1 at frame 47.
+
+```sh
+./scripts/bloodshot verify alloy --set movement=machine
+./target/alloy --set movement=flutes --set sectors=8 \
+  --stills target/flutes --at f0,f24,f47 --size 720x720 --scale 1
+```
+
+| `movement` | What changes |
+|---|---|
+| `melt` | Six capsules fuse with a sphere, form a lobed blob and settle into a dodecahedron. |
+| `facets` | Five polyhedral fields blend into one another, then the last cut softens. |
+| `orbit` | The same five cuts sharpen together as the exponent rises from 5 to 42. |
+| `lattice` | Cell indices stagger the transition from rounded boxes to spheres in a 3 × 3 × 3 array. |
+| `profiles` | Rows show union, intersection and difference. Columns show chamfer, round, stairs and columns. |
+| `machine` | A hexagon rounds out, the bore opens and the bevel turns into steps above mirrored grooves. |
+| `fold` | A mirrored grid of discs grows into paired cones with rings around their bases. |
+| `flutes` | A rotation that varies with height twists the ribs through a straight pose. |
+| `dial` | Slots extend around an engraved ring with a raised hub. |
+
+`sectors` accepts 6 through 12. It sets the number of ribs in `flutes` and half the slot count in `dial`.
+
 ## Choose a sampling bound before skipping bricks
 
 Keep the surface inside the grid and use several cells across the smallest detail.

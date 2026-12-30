@@ -1,0 +1,285 @@
+/// Alloy. Nine two-second studies of changing distance fields, cut on motion.
+/// Bake a movement at a time: each frame has its own topology, including holes
+/// that open and close. The camera and lights sample the same phase as the mesh.
+namespace bloodshot.alloy
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+@derive(Copy)
+priv enum Movement { Melt, Facets, Machine, Lattice, Flutes, Dial, Profiles, Fold, Orbit }
+
+@derive(Copy)
+priv struct Form {
+    priv movement: Movement
+    priv phase: f32
+    priv sectors: u32
+}
+
+priv fn blend(a: f32, b: f32, t: f32) -> f32 {
+    let u = ui.clamp01(t)
+    a + (b - a) * (0.5 - 0.5 * std.f32.cos(std.f32.PI * u))
+}
+
+// Six satellite drops weld to the core, then the lobes settle into crystal faces.
+priv fn melt(p: bloodshot.V3, t: f32) -> f32 {
+    let (q, _) = bloodshot.sdf_polar(bloodshot.pt2(p.x, p.z), 6)
+    let x = blend(0.87, 0.44, t * 2.1)
+    let drops = bloodshot.sdf_capsule_y(v(q.x - x, p.y, q.y), 0.225, 0.08)
+    let body = bloodshot.sdf_smin_quad(drops, bloodshot.sdf_sphere(p, 0.45 + 0.36*t), 0.28)
+    // Mirror one continuous wedge of the blob across all the axis ties.
+    let (xz, _) = bloodshot.sdf_mirror_octant(bloodshot.pt2(p.x, p.z), bloodshot.pt2(0.0, 0.0))
+    let y = std.f32.abs(p.y)
+    let wedge = v(std.f32.max(xz.x, y), std.f32.min(xz.y, y), std.num.clamp<f32>(y, xz.y, xz.x))
+    let lobes = bloodshot.sdf_blob(wedge.mul(1.75)) / 1.75
+    return blend(blend(body, lobes, 2.8*t - 0.9), bloodshot.sdf_dodecahedron(p, 0.79), 3.5*t - 2.5)
+}
+
+priv fn facets(p: bloodshot.V3, t: f32) -> f32 {
+    let u = t * 5.0
+    if u < 1.0 { return blend(bloodshot.sdf_dodecahedron(p, 0.79), bloodshot.sdf_icosahedron(p, 0.82), u) }
+    if u < 2.0 { return blend(bloodshot.sdf_icosahedron(p, 0.82), bloodshot.sdf_octahedron(p, 0.64), u - 1.0) }
+    if u < 3.0 { return blend(bloodshot.sdf_octahedron(p, 0.64), bloodshot.sdf_truncated_octahedron(p, 0.76), u - 2.0) }
+    if u < 4.0 { return blend(bloodshot.sdf_truncated_octahedron(p, 0.76), bloodshot.sdf_truncated_icosahedron(p, 0.86), u - 3.0) }
+    return blend(bloodshot.sdf_truncated_icosahedron(p, 0.86), bloodshot.sdf_truncated_icosahedron_exp(p, 0.96, 9.0), u - 4.0)
+}
+
+// Five cuts in the same light. Raise the power together to sharpen their faces.
+priv fn orbit(p: bloodshot.V3, t: f32) -> f32 {
+    let (q, id) = bloodshot.sdf_polar(bloodshot.pt2(p.x, p.z), 5)
+    let local = v(q.x - 0.686, p.y, q.y)
+    if local.length() > 0.395 { return 0.05 }
+    let power = blend(5.0, 42.0, t)
+    if id < -1.5 { return bloodshot.sdf_octahedron_exp(local, 0.207, power) }
+    if id < -0.5 { return bloodshot.sdf_icosahedron_exp(local, 0.286, power) }
+    if id < 0.5 { return bloodshot.sdf_dodecahedron_exp(local, 0.272, power) }
+    if id < 1.5 { return bloodshot.sdf_truncated_octahedron_exp(local, 0.286, power) }
+    bloodshot.sdf_truncated_icosahedron_exp(local, 0.31, power)
+}
+
+// One die per column. The three rows join, intersect and remove the tool.
+priv fn profiles(p: bloodshot.V3, t: f32) -> f32 {
+    let (x, col) = bloodshot.sdf_mod_interval1(p.x + 0.72, 0.48, 0.0, 3.0)
+    let (z, row) = bloodshot.sdf_mod_interval1(p.z, 0.48, -1.0, 1.0)
+    let profile = match col.to_u32() {
+        0 => bloodshot.SdfJoin.Chamfer, 1 => bloodshot.SdfJoin.Round
+        2 => bloodshot.SdfJoin.Stairs { count: 3 }, _ => bloodshot.SdfJoin.Columns { count: 3 }
+    }
+    let u = blend(0.0, 1.0, t*1.55 - 0.11*col - 0.10*(row + 1.0))
+    let radius = 0.008 + 0.077*u
+    let r = std.f32.hypot(x, z)
+    if row == 0.0 { return profile.intersect(r - 0.207, std.f32.abs(p.y) - 0.152, radius) }
+    let tile = bloodshot.sdf_box2(bloodshot.pt2(x, z), bloodshot.pt2(0.184, 0.184)) - 0.028
+    let hex = bloodshot.sdf_hexagon_incircle(v(x, 0.0, z), bloodshot.pt2(0.214, 1.0))
+    let base = std.f32.max(blend(hex, tile, u), std.f32.abs(p.y + 0.06) - 0.105)
+    if row < 0.0 {
+        let post = bloodshot.sdf_cylinder_cheap(v(x, p.y - 0.108*u, z), 0.095, 0.106)
+        return profile.union(base, post, radius)
+    }
+    profile.subtract(base, r - 0.098, radius)
+}
+
+// Shift by half a cell so the outer edge falls between two reflected discs.
+priv fn fold(p: bloodshot.V3, t: f32) -> f32 {
+    let pos = bloodshot.pt2(p.x, p.z)
+    let (corner, _) = bloodshot.sdf_mirror_octant(pos, bloodshot.pt2(0.0, 0.0))
+    if bloodshot.sdf_box2_cheap(pos, bloodshot.pt2(0.9, 0.9)) > 0.0 { return 0.04 }
+    let (cell, _) = bloodshot.sdf_mod_grid2(bloodshot.pt2(p.x+0.225, p.z+0.225), bloodshot.pt2(0.45, 0.45))
+    let (_, i) = bloodshot.sdf_mod_single1(corner.x - 0.225, 0.45)
+    let (_, j) = bloodshot.sdf_mod_single1(corner.y - 0.225, 0.45)
+    let u = blend(0.0, 1.0, 1.55*t - 0.28*i - 0.25*j)
+    let d = 0.225 - 0.032*u
+    let (q, _) = bloodshot.sdf_reflect(v(cell.x+d, p.y, cell.y+d), v(0.0, 1.0, 0.0), 0.0)
+    let disc = bloodshot.sdf_disc(q, 0.117) - 0.056
+    let tip = bloodshot.sdf_cone(q, 0.134, 0.54) - 0.014
+    let ring = bloodshot.sdf_torus(q, 0.151, 0.022)
+    std.f32.min(ring, blend(disc, tip, u))
+}
+
+// Bore a hexagonal collar. Morph a flat bevel into a flight of stairs.
+priv fn machine(p: bloodshot.V3, t: f32) -> f32 {
+    let r = std.f32.hypot(p.x, p.z)
+    let hex = bloodshot.sdf_hexagon_circumcircle(p, bloodshot.pt2(0.87, 1.2))
+    let wall = blend(hex, r - 0.94, t)
+    let height = std.f32.abs(p.y) - 0.52
+    let rim = blend(bloodshot.SdfJoin.Chamfer.intersect(wall, height, 0.28),
+        bloodshot.SdfJoin.Stairs { count: 4 }.intersect(wall, height, 0.34), 2.0*t - 0.8)
+    let hole = r - blend(-0.16, 0.39, t * 1.65)
+    let part = bloodshot.SdfJoin.Round.subtract(rim, hole, 0.14)
+    let (y, _) = bloodshot.sdf_mirror(p.y, 0.12)
+    bloodshot.sdf_groove(part, y, 0.09, 0.041)
+}
+
+priv fn lattice(p: bloodshot.V3, t: f32) -> f32 {
+    let (q, id) = bloodshot.sdf_mod3(p, v(0.47, 0.47, 0.47))
+    let limit = bloodshot.sdf_box_cheap(id, v(1.5, 1.5, 1.5))
+    let u = ui.clamp01(1.8*t - 0.13*(id.x + id.y - id.z + 3.0))
+    let cube = bloodshot.sdf_round_box(q, v(0.212, 0.212, 0.212), 0.042)
+    let orb = bloodshot.sdf_sphere(q, 0.158)
+    std.f32.max(limit, blend(cube, orb, u))
+}
+
+priv fn flutes(p: bloodshot.V3, t: f32, count: u32) -> f32 {
+    let pair = bloodshot.sdf_rotate(bloodshot.pt2(p.x, p.z), p.y * (1.65*t - 0.82))
+    let (q, _) = bloodshot.sdf_polar(pair, count)
+    let radial = std.f32.hypot(p.x, p.z)
+    let core = bloodshot.sdf_cylinder_cheap(p, 0.49, 0.68)
+    let petal = bloodshot.sdf_capsule_y(v(q.x - 0.63, p.y, q.y), 0.154, 0.58)
+    let ribs = bloodshot.SdfJoin.Columns { count: 3 }.union(core, petal, 0.135)
+    let ring = bloodshot.sdf_pipe(radial - 0.52, std.f32.abs(p.y) - 0.67, 0.09)
+    bloodshot.SdfJoin.Round.subtract(std.f32.min(ring, ribs), radial - 0.32, 0.10)
+}
+
+priv fn dial(p: bloodshot.V3, t: f32, count: u32) -> f32 {
+    let (q, i) = bloodshot.sdf_polar(bloodshot.pt2(p.x, p.z), count * 2)
+    let radial = std.f32.hypot(p.x, p.z)
+    let base = bloodshot.SdfJoin.Chamfer.intersect(radial - 1.02, std.f32.abs(p.y) - 0.122, 0.052)
+    let line = bloodshot.sdf_engrave(base, radial - 0.903, 0.032)
+    let hub = bloodshot.sdf_tongue(line, radial - 0.332, 0.054, 0.042)
+    let sweep = blend(0.0, 1.0, 2.1*t - 0.042*std.f32.abs(i))
+    let length = if std.f32.abs(i).to_u32() % 3 == 0 { 0.39f32 } else { 0.27f32 }
+    let x = std.num.clamp<f32>(q.x, 0.8 - length*sweep, 0.8)
+    let hole = std.f32.hypot(q.x - x, q.y) - 0.046
+    bloodshot.SdfJoin.Round.subtract(hub, hole, 0.022)
+}
+
+impl bloodshot.SdfField for Form {
+    fn dist(f: Form, p: bloodshot.V3) -> f32 {
+        match f.movement {
+            .Melt => melt(p, f.phase)
+            .Facets => facets(p, f.phase)
+            .Machine => machine(p, f.phase)
+            .Lattice => lattice(p, f.phase)
+            .Flutes => flutes(p, f.phase, f.sectors)
+            .Dial => dial(p, f.phase, f.sectors)
+            .Profiles => profiles(p, f.phase)
+            .Fold => fold(p, f.phase)
+            .Orbit => orbit(p, f.phase)
+        }
+    }
+}
+
+priv struct Reel {
+    priv frames: Vec<bloodshot.MeshId>
+    priv movement: Movement
+    priv card: bloodshot.MeshId
+    priv stone: bloodshot.MeshId
+}
+
+priv fn expose(r: Reel, mut s: bloodshot.Scene3D, frame: u64) {
+    let t = frame.to_f32() / 47.0
+    let origin = v(0.0, 0.0, 0.0)
+    let up = v(0.0, 1.0, 0.0)
+    let angle = match r.movement {
+        .Melt => 0.98 - 0.68*t, .Facets => 0.3 + 0.32*t, .Machine => 0.93 - 0.51*t
+        .Lattice => 0.44 + 0.32*t, .Flutes => 0.36 - 0.66*t, .Dial => 0.43 + 0.96*t
+        .Profiles => 1.24 - 0.51*t, .Fold => 1.28 - 0.93*t, .Orbit => 0.46 + 0.86*t
+    }
+    let eye = v(0.0, std.f32.sin(angle), std.f32.cos(angle)).mul(5.0)
+    let camera = bloodshot.Camera3D {
+        eye, target: origin, focus_distance: 5.0, fov_y_deg: 30.0 - 2.0*t, roll_deg: -8.0 + 12.0*t
+    }
+    s.begin(camera, bloodshot.Trace3D {
+        spp: 24, bounces: 2, denoise_passes: 3, sample_key: .Some(371u64)
+        environment: v(0.004, 0.005, 0.008), exposure: 1.0
+    })
+    let color = match r.movement {
+        .Melt => v(0.92, 0.105, 0.025), .Facets => v(0.68, 0.74, 0.82), .Machine => v(0.88, 0.78, 0.63)
+        .Lattice => v(0.96, 0.065, 0.012), .Flutes => v(0.065, 0.20, 0.72), .Dial => v(0.88, 0.78, 0.63)
+        .Profiles => v(0.88, 0.78, 0.63), .Fold => v(0.92, 0.105, 0.025), .Orbit => v(0.065, 0.20, 0.72)
+    }
+    let yaw = match r.movement {
+        .Facets => 1.55 + 1.9*t, .Profiles => -0.24 + 0.55*t, .Fold => -0.25 + 0.53*t
+        _ => 0.35 + 1.2*t
+    }
+    s.instance(r.frames[frame], bloodshot.Transform3D {}.yaw(yaw), bloodshot.Material3D {
+        albedo: color, metallic: 0.12, roughness: 0.48
+    })
+    if r.movement is .Dial {
+        s.instance(r.stone, bloodshot.Transform3D.at(v(0.0, 0.14, 0.0)), bloodshot.Material3D {
+            albedo: v(0.96, 0.065, 0.012), roughness: 0.38, metallic: 0.12
+        })
+    }
+    s.area_light(r.card, v(-3.6 + 1.25*t, 3.7, 1.6), origin, up, 3.6, 4.9, v(210.0, 197.0, 175.0))
+    s.area_light(r.card, v(2.1, 1.3, -3.6), origin, up, 1.5, 4.2, v(132.0, 170.0, 232.0))
+    s.area_light(r.card, v(1.2, -1.7, 3.3), origin, up, 4.2, 2.5, v(18.0, 24.0, 39.0))
+}
+
+impl bloodshot.Painter for Reel {
+    fn draw(r: Reel, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
+        view.stack("alloy", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let frame = std.num.min<u64>(47, (sample.t_ns * 24 + 500000000) / 1000000000)
+            expose(r, mut stage.scene3d, frame)
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                agx_ocio: true, star_intensity: 0.0, vignette: 0.32, grain: 0.002
+                ambient_rgb: ui.Color.srgb(45u8, 53u8, 71u8, 1.0), ambient_strength: 0.65
+                ambient_u: 0.32, ambient_v: 0.24, ambient_radius: 0.86
+                ..bloodshot.gpu.CinemaGrade.studio_neutral()
+            })
+        }
+    }
+}
+
+priv fn controls(mut p: bloodshot.FilmParams) -> Result<Form, bloodshot.Error> {
+    try {
+        let movement = match p.choice(bloodshot.ChoiceParam {
+            name: "movement", initial: "melt", domain: .Geo, help: "Two-second movement to bake"
+            choices: ["melt", "facets", "orbit", "machine", "profiles", "lattice", "fold", "flutes", "dial"]
+        })? {
+            "facets" => Movement.Facets, "machine" => Movement.Machine, "lattice" => Movement.Lattice
+            "flutes" => Movement.Flutes, "dial" => Movement.Dial, "profiles" => Movement.Profiles
+            "fold" => Movement.Fold, "orbit" => Movement.Orbit, _ => Movement.Melt
+        }
+        let sectors = p.integer(bloodshot.IntParam {
+            name: "sectors", initial: 10, min: 6, max: 12, domain: .Geo, help: "Flute count; the dial cuts twice as many slots"
+        })?
+        .Ok(Form { movement, sectors: sectors.to_u32(), phase: 0.0 })
+    } catch { e => .Err(e) }
+}
+
+priv fn bake(form: Form) -> bloodshot.Scene<Reel> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let frames: Vec<bloodshot.MeshId> = []
+    let grid = if form.movement is .Dial {
+        bloodshot.SdfGrid { min: v(-1.1, -0.22, -1.1), max: v(1.1, 0.22, 1.1), nx: 248, ny: 48, nz: 248, lipschitz: 0.0 }
+    } else if form.movement is .Machine {
+        bloodshot.SdfGrid { min: v(-1.04, -0.56, -1.04), max: v(1.04, 0.56, 1.04), nx: 224, ny: 128, nz: 224, lipschitz: 2.0 }
+    } else if form.movement is .Profiles {
+        bloodshot.SdfGrid { min: v(-1.0, -0.26, -0.75), max: v(1.0, 0.26, 0.75), nx: 232, ny: 64, nz: 176, lipschitz: 0.0 }
+    } else if form.movement is .Fold {
+        bloodshot.SdfGrid { min: v(-0.94, -0.59, -0.94), max: v(0.94, 0.59, 0.94), nx: 176, ny: 112, nz: 176, lipschitz: 0.0 }
+    } else {
+        bloodshot.SdfGrid { min: v(-1.16, -1.16, -1.16), max: v(1.16, 1.16, 1.16), nx: 128, ny: 128, nz: 128, lipschitz: 0.0 }
+    }
+    for i in 0u64..48u64 {
+        let field = Form { phase: i.to_f32() / 47.0, ..form }
+        let result = bloodshot.sdf_mesh_field(field, grid)?
+        frames.push(g.add(move result.mesh))
+    }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Form")
+    seq.seek(bloodshot.ms(1000))
+    let _ = seq.beat("Shift")
+    seq.seek(bloodshot.ms(2000))
+    let rig = Reel {
+        frames: move frames, movement: form.movement, card: g.add(bloodshot.Mesh3D.panel())
+        stone: g.add(bloodshot.Mesh3D.icosphere(0.27, 1))
+    }
+    let spec = bloodshot.CanvasSpec {
+        fps: bloodshot.Fps(24u32), width_px: bloodshot.EvenPx(1080u32), height_px: bloodshot.EvenPx(1080u32)
+        ..bloodshot.CanvasSpec.hd1080p60()
+    }
+    bloodshot.Scene<Reel> {
+        title: "Alloy", spec, duration_ns: bloodshot.ms(2000), rig: move rig, geometry: move g
+        tl: seq.compile_timeline()?, audio: []
+    }
+}
+
+priv fn build(f: Form) -> Result<bloodshot.Scene<Reel>, bloodshot.Error> {
+    try { .Ok(bake(f)?) } catch { e => .Err(e) }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        bloodshot.run_parametric_cli(std.os.args(), controls, build)
+    }
+}

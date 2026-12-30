@@ -10,6 +10,7 @@ scene, start with [the first film tutorial](../skills/bloodshot/references/first
 | [`celadon`](../src/examples/flagship/celadon.blood) | Silent 3D path-traced study of a turned ceramic cup (with `FilmParams`) | 2.0 s |
 | [`copper_relay`](../src/examples/flagship/copper_relay.blood) | Pin meets socket at 120 BPM; one contact drives lamp and sound | 2.5 s |
 | [`escapement`](../src/examples/studies/escapement.blood) | A bronze dial advances one sector under a faceted stone. [SDF modeling guide](sdf.md) | 2.0 s |
+| [`alloy`](../src/examples/studies/alloy.blood) | Nine [SDF morphs](sdf.md#animate-the-field-itself) with changing topology, selectable by `movement` | 2.0 s each |
 
 For the guided 3D walkthrough of `celadon`, see
 [Lesson 2](../skills/bloodshot/references/first-film.md#lesson-2-turn-a-rim-into-a-volume--scene3d).
