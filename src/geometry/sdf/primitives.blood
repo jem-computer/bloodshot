@@ -110,7 +110,10 @@ pub fn sdf_gdf_vector(i: u64) -> V3 {
 /// value since the angular modulation has no unique limit there.
 pub fn sdf_blob(p: V3) -> f32 {
     let q = p.abs()
-    if q.x < sdf_max(q.y, q.z) { q = v3(q.y, q.z, q.x) }
+    // Rotate the largest component to X without reversing the lobe directions.
+    if q.x < sdf_max(q.y, q.z) {
+        q = if q.y >= q.z { v3(q.y, q.z, q.x) } else { v3(q.z, q.x, q.y) }
+    }
     let len = q.length()
     if len == 0.0 { return -1.5 }
     let a = sdf_max(q.dot(sdf_gdf_vector(3)), q.dot(sdf_gdf_vector(9)))

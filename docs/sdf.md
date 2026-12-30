@@ -1,8 +1,9 @@
 # Model a dial with signed distance functions
 
-[Escapement](../src/examples/studies/escapement.blood) uses one slot to cut 24 openings in a bronze dial.
-`sdf_polar` folds the sample into the nearest sector. Its second result identifies that sector,
-so every third opening can extend farther in. `SdfJoin.Round.subtract` rounds the cut lip.
+[Escapement](../src/examples/studies/escapement.blood) cuts 24 openings in a bronze dial.
+`sdf_polar` repeats a group of three eight times: one long slot and two short slots mirrored
+around it. Each group meets the next between identical short slots, so the rounded lips
+stay continuous. `SdfJoin.Round.subtract` cuts the group out of the dial.
 The stone uses a separate truncated icosahedron field so it can have its own material.
 
 ```sh
@@ -101,6 +102,9 @@ For a [faceted stone](../src/geometry/sdf/primitives.blood), `sdf_dodecahedron(p
 places each face a distance `r` from the center. To animate the cut, start with
 `sdf_dodecahedron_exp(p, r, 5.0)` and raise the exponent to sharpen the edges. The same
 `_exp` form works for octahedra, icosahedra and both truncated cuts.
+
+For a lobed stone, use `sdf_blob(p)` directly. Cycling the axes from `(x, y, z)` to
+`(y, z, x)` preserves the lobes. Swapping just two axes changes their orientation.
 
 ## Repeat the cut
 

@@ -60,6 +60,9 @@ test "bloodshot.sdf: blob lobes, cyclic swizzle and finite center" {
     check_primitive_distance(sdf_blob(v3(-1.0, 5.0, -2.0)), 4.10255014)
     check_primitive_distance(sdf_blob(v3(1.0, 2.0, 3.0)), 2.39165739)
     check_primitive_distance(sdf_blob(v3(3.0, 2.0, 1.0)), 2.37869360)
+    check_primitive_distance(sdf_blob(v3(1.0, 0.9, 0.0)), -0.08854651)
+    check_primitive_distance(sdf_blob(v3(0.0, 1.0, 0.9)), -0.08854651)
+    check_primitive_distance(sdf_blob(v3(0.9, 0.0, 1.0)), -0.08854651)
 }
 
 test "bloodshot.sdf: all nineteen GDF directions retain order and sign" {

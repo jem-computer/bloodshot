@@ -13,6 +13,7 @@ priv struct Form {
     priv movement: Movement
     priv phase: f32
     priv sectors: u32
+    priv slot_scale: f32
 }
 
 priv fn blend(a: f32, b: f32, t: f32) -> f32 {
@@ -26,11 +27,7 @@ priv fn melt(p: bloodshot.V3, t: f32) -> f32 {
     let x = blend(0.87, 0.44, t * 2.1)
     let drops = bloodshot.sdf_capsule_y(v(q.x - x, p.y, q.y), 0.225, 0.08)
     let body = bloodshot.sdf_smin_quad(drops, bloodshot.sdf_sphere(p, 0.45 + 0.36*t), 0.28)
-    // Mirror one continuous wedge of the blob across all the axis ties.
-    let (xz, _) = bloodshot.sdf_mirror_octant(bloodshot.pt2(p.x, p.z), bloodshot.pt2(0.0, 0.0))
-    let y = std.f32.abs(p.y)
-    let wedge = v(std.f32.max(xz.x, y), std.f32.min(xz.y, y), std.num.clamp<f32>(y, xz.y, xz.x))
-    let lobes = bloodshot.sdf_blob(wedge.mul(1.75)) / 1.75
+    let lobes = bloodshot.sdf_blob(p.mul(1.75)) / 1.75
     return blend(blend(body, lobes, 2.8*t - 0.9), bloodshot.sdf_dodecahedron(p, 0.79), 3.5*t - 2.5)
 }
 
@@ -129,15 +126,15 @@ priv fn flutes(p: bloodshot.V3, t: f32, count: u32) -> f32 {
     bloodshot.SdfJoin.Round.subtract(std.f32.min(ring, ribs), radial - 0.32, 0.10)
 }
 
-priv fn dial(p: bloodshot.V3, t: f32, count: u32) -> f32 {
-    let (q, i) = bloodshot.sdf_polar(bloodshot.pt2(p.x, p.z), count * 2)
+priv fn dial(p: bloodshot.V3, f: Form) -> f32 {
+    let (q, i) = bloodshot.sdf_polar(bloodshot.pt2(p.x, p.z), f.sectors * 2)
     let radial = std.f32.hypot(p.x, p.z)
     let base = bloodshot.SdfJoin.Chamfer.intersect(radial - 1.02, std.f32.abs(p.y) - 0.122, 0.052)
     let line = bloodshot.sdf_engrave(base, radial - 0.903, 0.032)
     let hub = bloodshot.sdf_tongue(line, radial - 0.332, 0.054, 0.042)
-    let sweep = blend(0.0, 1.0, 2.1*t - 0.042*std.f32.abs(i))
+    let sweep = blend(0.0, 1.0, 2.1*f.phase - 0.042*std.f32.abs(i))
     let length = if std.f32.abs(i).to_u32() % 3 == 0 { 0.39f32 } else { 0.27f32 }
-    let x = std.num.clamp<f32>(q.x, 0.8 - length*sweep, 0.8)
+    let x = std.num.clamp<f32>(q.x, 0.8 - length*f.slot_scale*sweep, 0.8)
     let hole = std.f32.hypot(q.x - x, q.y) - 0.046
     bloodshot.SdfJoin.Round.subtract(hub, hole, 0.022)
 }
@@ -150,7 +147,7 @@ impl bloodshot.SdfField for Form {
             .Machine => machine(p, f.phase)
             .Lattice => lattice(p, f.phase)
             .Flutes => flutes(p, f.phase, f.sectors)
-            .Dial => dial(p, f.phase, f.sectors)
+            .Dial => dial(p, f)
             .Profiles => profiles(p, f.phase)
             .Fold => fold(p, f.phase)
             .Orbit => orbit(p, f.phase)
@@ -232,7 +229,11 @@ priv fn controls(mut p: bloodshot.FilmParams) -> Result<Form, bloodshot.Error> {
         let sectors = p.integer(bloodshot.IntParam {
             name: "sectors", initial: 10, min: 6, max: 12, domain: .Geo, help: "Flute count; the dial cuts twice as many slots"
         })?
-        .Ok(Form { movement, sectors: sectors.to_u32(), phase: 0.0 })
+        // The inner cap center needs 0.046 cutter + 0.022 lip + at least one
+        // grid cell of air to either sector edge. Scale both lengths together.
+        let inner = 0.078 / std.f32.sin(std.f32.PI / (2.0 * sectors.to_f32()))
+        let slot_scale = std.f32.min(1.0, (0.8 - inner) / 0.39)
+        .Ok(Form { movement, sectors: sectors.to_u32(), phase: 0.0, slot_scale })
     } catch { e => .Err(e) }
 }
 

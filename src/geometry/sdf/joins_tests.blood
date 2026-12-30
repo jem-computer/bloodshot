@@ -57,4 +57,28 @@ test "bloodshot.sdf: culling preserves the full profiled surface across brick se
     let dense = sdf_mesh_field(BeveledPrism {}, SdfGrid { lipschitz: 0.0, ..grid })?
     assert sparse.stats.tris > 0 && sparse.stats.active_bricks < dense.stats.active_bricks
     sdf_v2_assert_bit_eq(sparse.mesh, dense.mesh)
+    let st = sdf_check_manifold(sparse.mesh)
+    assert st.boundary == 0 && st.non_manifold == 0 && st.signed_volume > 0.0
+}
+
+@derive(Copy)
+priv struct PerforatedDisk {}
+
+impl SdfField for PerforatedDisk {
+    fn dist(_f: PerforatedDisk, p: V3) -> f32 {
+        let (q, _) = sdf_polar(pt2(p.x, p.z), 6u32)
+        let bore = std.f32.hypot(q.x - 0.47, q.y) - 0.11
+        SdfJoin.Round.subtract(sdf_cylinder_cheap(p, 0.79, 0.19), bore, 0.08)
+    }
+}
+
+test "bloodshot.sdf: a closed disk retains six rounded through-holes after polar folding" {
+    let disk = sdf_mesh_field(PerforatedDisk {}, SdfGrid {
+        min: v3(-1.0, -0.4, -1.0), max: v3(1.0, 0.4, 1.0)
+        nx: 40, ny: 16, nz: 40
+    })?
+    let st = sdf_check_manifold(disk.mesh)
+    assert st.boundary == 0 && st.non_manifold == 0 && st.signed_volume > 0.0
+    // Closed triangle mesh: V - E + F = V - F/2 = 2 - 2 * 6.
+    assert disk.mesh.indices.len() == 6 * (disk.mesh.positions.len() + 10)
 }

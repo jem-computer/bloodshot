@@ -41,10 +41,11 @@ impl bloodshot.SdfField for Dial {
     fn dist(dial: Dial, p: bloodshot.V3) -> f32 {
         let radial = std.f32.hypot(p.x, p.z)
         let rim = bloodshot.SdfJoin.Chamfer.intersect(radial - 1.34, std.f32.abs(p.y) - 0.14, 0.048)
-        let (q, sector) = bloodshot.sdf_polar(bloodshot.pt2(p.x, p.z), 24)
-        // Every third opening extends toward the hub, like an hour mark.
-        let inner = if std.f32.abs(sector).to_u32() % 3 == 0 { 0.56f32 } else { 0.72f32 }
-        let hole = opening(dial.pattern, q, inner)
+        // Fold a long mark and its two short neighbors together so the lip
+        // never switches between unequal cuts at a sector boundary.
+        let (q, _) = bloodshot.sdf_polar(bloodshot.pt2(p.x, p.z), 8)
+        let side = bloodshot.sdf_rotate(bloodshot.pt2(q.x, std.f32.abs(q.y)), std.f32.TAU / 24.0)
+        let hole = std.f32.min(opening(dial.pattern, q, 0.56), opening(dial.pattern, side, 0.72))
         let pierced = dial.edge.subtract(rim, hole, 0.021)
         let line = bloodshot.sdf_engrave(pierced, radial - 1.218, 0.026)
         let scored = bloodshot.sdf_groove(line, radial - 1.27, 0.017, 0.013)
@@ -161,7 +162,7 @@ priv fn controls(mut p: bloodshot.FilmParams) -> Result<Settings, bloodshot.Erro
 
 priv fn film(settings: Settings) -> bloodshot.Scene<Watch> fails { bloodshot.Error } {
     let g = bloodshot.Geometry3D {}
-    // Unequal slots can jump at sector boundaries. Sample every brick of this thin slab.
+    // Column profiles and the blob need dense sampling.
     let dial = bloodshot.sdf_mesh_field(settings.dial, bloodshot.SdfGrid {
         min: v(-1.4, -0.24, -1.4), max: v(1.4, 0.24, 1.4), nx: 256, ny: 44, nz: 256, lipschitz: 0.0
     })?
