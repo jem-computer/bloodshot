@@ -5,7 +5,7 @@
 | Install the compiler or the standalone viewer | [Setup and platforms](setup.md) |
 | Write your first scene | [Copper Relay and Celadon](../skills/bloodshot/references/first-film.md) |
 | Choose a film, inspect frames or resume a render | [Example films and rendering](films.md) |
-| Model a solid with repeated cuts, fillets or facets | [Mercury signed distance functions](sdf.md) |
+| Model a solid with repeated cuts, fillets or facets | [Signed distance functions](sdf.md) |
 | Edit a take, assemble a timeline or use a live Blender scene | [Editing and playback](editing.md) |
 | Track a surface, apply a foreground matte or print on fabric | [Cloth tracking and compositing](cloth.md) |
 | Direct a shot, light a set or mix a score | [Filmmaking guide](../skills/bloodshot/SKILL.md) |

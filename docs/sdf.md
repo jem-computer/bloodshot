@@ -85,55 +85,45 @@ uses the same absolute clock. Play frames 0 through 719, then wrap directly to f
 
 Keep the surface inside the grid and use several cells across the smallest detail.
 `SdfGrid.lipschitz` must bound how fast the value can change per unit distance. A sharp
-GDF built from unit directions permits `1.0`. The blob, exponent GDFs, column cutoffs and
+`sdf_gdf` built from unit directions permits `1.0`. The blob, `sdf_gdf_exp`, column cutoffs and
 per-cell variations do **not** automatically satisfy the default bound. Use `lipschitz: 0.0`
 to sample every brick when unsure. This prevents erroneous culling, but cannot repair a
 discontinuous zero contour. Keep differently sized repeats away from their cell edges.
 
-## Porting from hg-ast
+## Choose a shape
 
-This maps the [Mercury port](https://github.com/cosmic-computation-laboratory/hg-ast/tree/f12d4c7618ed0ecc204363324708dd52255c8698/src)
-to native Blood CPU operations. Use `pt2` for coordinate pairs and `v3` for triples.
-There is no shader AST or new renderer dependency.
+The dial in the code above uses `sdf_cylinder_cheap(p, radius, half_height)`. Its axis
+is Y and the holes stay clear of the rim. For a tilted axle or an exact distance past
+the rim, use [`sdf_cylinder(p, a, b, radius)`](../src/geometry/sdf/sdf3d_ops.blood)
+with endpoints `a` and `b`.
 
-### [Primitives](../src/geometry/sdf/primitives.blood) and [existing equivalents](../src/geometry/sdf/sdf3d_ops.blood)
+For a [faceted stone](../src/geometry/sdf/primitives.blood), `sdf_dodecahedron(p, r)`
+places each face a distance `r` from the center. To animate the cut, start with
+`sdf_dodecahedron_exp(p, r, 5.0)` and raise the exponent to sharpen the edges. The same
+`_exp` form works for octahedra, icosahedra and both truncated cuts.
 
-| hg-ast | Bloodshot |
+## Repeat the cut
+
+[Folds](../src/geometry/sdf/domain.blood) return a local coordinate and a cell index or side.
+Evaluate the tool at the local coordinate. Use the index to vary its size or timing.
+Keep the body in the original coordinates so only the cut repeats.
+
+| Pattern | Fold |
 |---|---|
-| `fSphere`, `fPlane` | `sdf_sphere`, `sdf_plane` (unit normal, **plus** offset) |
-| `fBox`, `fBoxCheap` | `sdf_round_box(p, half, 0.0)`, `sdf_box_cheap` |
-| `fBox2`, `fBox2Cheap`, `fCorner` | `sdf_box2`, `sdf_box2_cheap`, `sdf_corner` |
-| `fBlob`, `fCone`, `fDisc` | `sdf_blob`, `sdf_cone` (base at y = 0), `sdf_disc` (filled, unsigned) |
-| `fCylinder`, `fCapsule` | `sdf_cylinder_cheap`, `sdf_capsule_y` with half-height. `sdf_cylinder` instead measures exact exterior rim distance between arbitrary endpoints. |
-| `fTorus(p, small, large)`, `fCircle(p, r)` | `sdf_torus(p, large, small)`, `sdf_torus(p, r, 0.0)` |
-| `fHexagonCircumcircle`, `fHexagonIncircle` | `sdf_hexagon_circumcircle`, `sdf_hexagon_incircle`. As in the port, the first takes the +Z face distance, the second the +X vertex distance. |
-| `GDFVectors`, `fGDF`, `fGDFE` | `sdf_gdf_vector(i)`, `sdf_gdf(p, r, first, last)`, `sdf_gdf_exp(p, r, exponent, first, last)`; indices 0 through 18 inclusive |
-| `fOctahedron`, `fDodecahedron`, `fIcosahedron`, `fTruncatedOctahedron`, `fTruncatedIcosahedron` | `sdf_octahedron`, `sdf_dodecahedron`, `sdf_icosahedron`, `sdf_truncated_octahedron`, `sdf_truncated_icosahedron`. Append `_exp` and pass the exponent last for each `E` variant. |
+| Twelve holes around the Y axis | `sdf_polar(pt2(p.x, p.z), 12)` |
+| Five evenly spaced cuts along Y | `sdf_mod_interval1(p.y, 0.34, -2.0, 2.0)` |
+| A square grid of holes | `sdf_mod2(pt2(p.x, p.z), pt2(0.24, 0.24))` |
+| Alternating left and right teeth | `sdf_mod_mirror1(p.x, pitch)` |
 
-### [Domain folds](../src/geometry/sdf/domain.blood)
+## Shape the seam
 
-Instead of mutating an `inout` parameter, folds return `(local, cell)` or `(local, side)`.
-Cell indices are signed integer-valued floats. Periods must be positive to repeat.
+For distances `a` and `b`, use `.union(a, b, r)` to join the solids, `.intersect(a, b, r)`
+to keep their overlap or `.subtract(a, b, r)` to cut the second out of the first.
+Choose an [edge profile](../src/geometry/sdf/joins.blood): `SdfJoin.Chamfer` for a flat bevel,
+`SdfJoin.Round` for a fillet, `SdfJoin.Stairs { count: 5 }` for steps or
+`SdfJoin.Columns { count: 5 }` for flutes. A zero radius leaves a sharp edge. The profile
+keeps its dimensions where the surfaces meet at right angles.
 
-| hg-ast | Bloodshot |
-|---|---|
-| `pR`, `pR45` | `sdf_rotate`, `sdf_rotate45` return the clockwise-rotated point; angles in radians |
-| `pMod1`, `pMod2`, `pMod3` | `sdf_mod1`, `sdf_mod2`, `sdf_mod3`; `sdf_repeat` if only the 3D point matters |
-| `pModMirror1`, `pModMirror2`, `pModGrid2` | `sdf_mod_mirror1`, `sdf_mod_mirror2`, `sdf_mod_grid2` |
-| `pModSingle1`, `pModInterval1` | `sdf_mod_single1` (positive half only), `sdf_mod_interval1` (inclusive limits) |
-| `pModPolar` | `sdf_polar(point, count)` with a `u32` sector count |
-| `pMirror`, `pMirrorOctant`, `pReflect` | `sdf_mirror`, `sdf_mirror_octant`, `sdf_reflect` |
-| `sgn`, `sgn2`, `vmax2`, `vmax3` | `sdf_sgn`, `sdf_sgn2`, `sdf_vmax2`, `sdf_vmax3`; zero has positive sign |
-
-### [Intersection profiles](../src/geometry/sdf/joins.blood)
-
-Choose `SdfJoin.Chamfer`, `SdfJoin.Round`, `SdfJoin.Columns { count: 5 }` or
-`SdfJoin.Stairs { count: 5 }`. Each supports `.union(a, b, r)`, `.intersect(a, b, r)`
-and `.subtract(a, b, r)` for Mercury's `fOpUnion*`, `fOpIntersection*` and `fOpDifference*`.
-Use positive radii and integer counts. Zero disables the profile. The circular fillet assumes
-perpendicular gradients. At other angles its cross-section can distort.
-
-`fOpUnionSoft` maps to `sdf_smin_quad`, **not** the cubic `SdfOp3D.SmoothUnion`.
-`fOpPipe` keeps only the tube (`sdf_pipe`); `fOpEngrave`, `fOpGroove` and `fOpTongue`
-modify the first solid along the second surface (`sdf_engrave`, `sdf_groove`, `sdf_tongue`).
-Groove and tongue take depth or height followed by half-width.
+To trace the seam itself, `sdf_pipe(a, b, r)` keeps just the tube. To detail the dial,
+use `sdf_engrave` for a V-cut, `sdf_groove` for a rectangular recess or `sdf_tongue`
+for a raised ridge. Groove and tongue take depth or height followed by half-width.

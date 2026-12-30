@@ -1,4 +1,4 @@
-/// Y-up hg-ast fields, centered unless noted. Use `sdf_round_box(p, half, 0.0)`
+/// Y-up distance fields, centered unless noted. Use `sdf_round_box(p, half, 0.0)`
 /// for the exact box, `sdf_capsule(p, a, b, 0.0)` for a line segment and
 /// `sdf_torus(p, radius, 0.0)` for a circle line in the XZ plane.
 namespace bloodshot
@@ -45,15 +45,15 @@ pub fn sdf_disc(p: V3, r: f32) -> f32 {
     if radial <= 0.0 { std.f32.abs(p.y) } else { std.f32.hypot(radial, p.y) }
 }
 
-/// Hexagonal prism bound. Following hg-ast's naming, h.x is the distance
-/// to the flat face on +Z in this variant; h.y is the half-height.
+/// Hexagonal prism bound. h.x measures from the center to the flat face on +Z;
+/// h.y is the half-height.
 pub fn sdf_hexagon_circumcircle(p: V3, h: Point2) -> f32 {
     let q = p.abs()
     let side = sdf_max(q.x * 0.866025404 + q.z * 0.5, q.z)
     sdf_max(q.y - h.y, side - h.x)
 }
 
-/// hg-ast's incircle variant: h.x reaches the +X vertex, h.y is the half-height.
+/// Hexagonal prism bound. h.x reaches the +X vertex; h.y is the half-height.
 pub fn sdf_hexagon_incircle(p: V3, h: Point2) -> f32 {
     sdf_hexagon_circumcircle(p, pt2(h.x * 0.866025404, h.y))
 }
@@ -71,8 +71,10 @@ pub fn sdf_cone(p: V3, radius: f32, height: f32) -> f32 {
     sdf_max((x * height + y * radius) / slant, -p.y)
 }
 
-/// Unit directions of the Akleman–Chen generalized distance functions in
-/// hg-ast order. Indices outside 0..18 return the zero vector.
+/// Unit directions for Akleman–Chen generalized distance functions. Indices
+/// 0–2 are the coordinate axes, 3–6 the body diagonals, 7–12 the remaining
+/// icosahedral face normals and 13–18 the dodecahedral face normals.
+/// Indices outside 0..18 return the zero vector.
 pub fn sdf_gdf_vector(i: u64) -> V3 {
     let d = 0.577350269f32
     // Normalized (1, phi + 1) and (1, phi) pairs.

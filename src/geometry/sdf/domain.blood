@@ -1,6 +1,5 @@
-/// Pure hg-ast domain folds. In place of an inout argument, return the local
-/// coordinate first and the original cell index or side second. A nonpositive
-/// or nonfinite period disables repetition on that axis (cell zero).
+/// Coordinate folds return the local point and the original cell index or side.
+/// A nonpositive or nonfinite period disables repetition on that axis (cell zero).
 namespace bloodshot
 
 /// Nonzero sign: both signed zeros belong to the positive side.
@@ -42,8 +41,8 @@ pub fn sdf_mod1(p: f32, period: f32) -> (f32, f32) {
     (p - period * cell, cell)
 }
 
-/// Reverse even cells, including cell zero. Floor keeps negative parity
-/// consistent with GLSL mod rather than a truncating remainder.
+/// Reverse even cells, including cell zero. Floor preserves the alternating
+/// pattern on both sides of the origin.
 @inline
 pub fn sdf_mod_mirror1(p: f32, period: f32) -> (f32, f32) {
     if !sdf_pos(period) { return (p, 0.0f32) }
@@ -68,9 +67,10 @@ pub fn sdf_mod_interval1(p: f32, period: f32, start: f32, stop: f32) -> (f32, f3
     (p - period * limited, limited)
 }
 
-/// Fold sectors around +X. Indices increase counterclockwise; the two halves
-/// of a sector across the atan2 cut share a positive index. The origin and
-/// counts below two stay in cell zero.
+/// Fold sectors around +X. Indices increase counterclockwise. For even counts,
+/// the sector spanning -X has one positive index. For odd counts, -X is a
+/// boundary and can return an extra index. The origin and counts below two
+/// stay in cell zero.
 pub fn sdf_polar(p: Point2, repetitions: u32) -> (Point2, f32) {
     if repetitions < 2u32 || (p.x == 0.0 && p.y == 0.0) { return (p, 0.0f32) }
     let count = repetitions.to_f32()

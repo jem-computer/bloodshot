@@ -1,4 +1,4 @@
-/// Numerical checks for hg-ast coordinate folds and their cell identifiers.
+/// Numerical checks for coordinate folds and their cell identifiers.
 namespace bloodshot
 
 test "bloodshot.sdf domain: signs never vanish and maxima stay signed" {

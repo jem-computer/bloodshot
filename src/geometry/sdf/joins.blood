@@ -1,5 +1,4 @@
-/// Edge profiles adapted from Mercury's hg_sdf via hg-ast (see THIRD-PARTY-NOTICES.md).
-/// Treat two distances as local coordinates. Profiles have their intended dimensions
+/// Edge profiles use two distances as local coordinates. They keep their dimensions
 /// when the input gradients are perpendicular. For unbounded slopes or discontinuous
 /// column cutoffs use SdfGrid.lipschitz = 0 to avoid skipping surface bricks.
 namespace bloodshot
@@ -16,7 +15,7 @@ pub enum SdfJoin {
 
 priv const DIAGONAL_SCALE: f32 = 0.7071067811865476
 
-// Mercury offsets the column centers differently on a cut than on a union.
+// A cut shifts the column centers to the opposite side of the seam.
 priv fn column_profile(a: f32, b: f32, r: f32, count: u32, cut: bool) -> f32 {
     let base = sdf_min(a, b)
     if count == 0 || a >= r || b >= r { return base }

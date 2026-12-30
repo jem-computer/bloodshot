@@ -1,4 +1,4 @@
-/// Geometric checks and independent double-precision hg-ast sample values.
+/// Geometric checks and independent double-precision reference values.
 namespace bloodshot
 
 priv fn check_primitive_distance(actual: f32, expected: f32) {

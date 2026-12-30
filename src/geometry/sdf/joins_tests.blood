@@ -12,8 +12,8 @@ test "bloodshot.sdf: a circular fillet and a flat bevel differ at the same point
     assert bevel.subtract(0.2, -0.5, -1.0) == 0.5
 }
 
-test "bloodshot.sdf: Mercury columns stagger odd counts and shift the centers for cuts" {
-    // hg-ast combination.ts, r=1. Asymmetric samples inside the profile cutoff.
+test "bloodshot.sdf: columns stagger odd counts and shift the centers for cuts" {
+    // Asymmetric samples inside the unit profile distinguish the two offsets.
     let odd = SdfJoin.Columns { count: 3 }
     let even = SdfJoin.Columns { count: 4 }
     assert std.f32.abs(odd.union(0.24, 0.41, 1.0) + 0.07481179) < 1.0e-6

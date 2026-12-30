@@ -2,10 +2,10 @@
 
 Bloodshot is released under the MIT License (see [LICENSE](LICENSE)). It also includes or derives from the following third-party works.
 
-## Mercury hg_sdf (`src/geometry/sdf/`)
+## Signed distance functions
 
-Distance functions, domain operators and intersection profiles adapted from Mercury's
-hg_sdf via [hg-ast](https://github.com/cosmic-computation-laboratory/hg-ast/tree/f12d4c7618ed0ecc204363324708dd52255c8698).
+`src/geometry/sdf/primitives.blood`, `src/geometry/sdf/domain.blood` and `src/geometry/sdf/joins.blood`
+adapt distance functions, domain folds and edge profiles from Mercury's [hg_sdf](https://mercury.sexy/hg_sdf/hg_sdf.glsl).
 Copyright (c) 2011-2021 Mercury Demogroup. [MIT License](#mit-license).
 
 ## Bundled Fonts (`assets/fonts/`)
