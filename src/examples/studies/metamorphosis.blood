@@ -19,6 +19,7 @@ priv struct Form {
     priv facets: f32
     priv split: f32
     priv holes: f32
+    priv soften: f32
     priv shell: f32
     priv weave: f32
     priv wind: f32
@@ -34,7 +35,8 @@ priv struct Form {
 priv fn pose(t: f32, blades: u32) -> Form {
     Form {
         facets: rise(t, 0.0, 3.4), split: rise(t, 3.1, 6.4)
-        holes: rise(t, 5.6, 8.3) - rise(t, 9.0, 11.2), shell: rise(t, 8.8, 12.0)
+        holes: rise(t, 5.6, 8.3) - rise(t, 9.0, 10.1)
+        soften: rise(t, 9.0, 10.8), shell: rise(t, 9.8, 12.0)
         weave: rise(t, 11.4, 13.5), wind: rise(t, 13.4, 16.9)
         release: rise(t, 15.5, 17.5), bloom: rise(t, 17.4, 21.2)
         aperture: rise(t, 20.6, 23.0) - rise(t, 23.0, 25.4)
@@ -53,7 +55,18 @@ priv fn cut(f: Form, p: bloodshot.V3, radius: f32) -> f32 {
     if f.split == 0.0 { return stone }
     let gap = bloodshot.sdf_plane(p.abs(), v(0.0, 1.0, 0.0), -0.34)
     let saw = std.f32.max(std.f32.abs(std.f32.abs(gap) - 0.17) - 0.057, 1.1 - 1.32*f.split - radius)
-    let plates = bloodshot.SdfJoin.Round.subtract(stone, saw, 0.034)
+    let plates = if f.soften == 0.0 {
+        bloodshot.SdfJoin.Round.subtract(stone, saw, 0.034)
+    } else {
+        // Round the outside before hollowing the plates. Blending the finished
+        // plates with thin hoops would pinch through the rim at each corner.
+        let outer = mix(stone, p.length() - 0.949, f.soften)
+        let inner = mix(-0.10, 0.815, f.shell) - p.length()
+        // Cap the two end plates, then narrow all five to the pipe radius.
+        let cap = std.f32.abs(p.y) - mix(0.85, 0.793, f.soften)
+        let slab = std.f32.max(-saw, cap) + 0.046*f.shell
+        bloodshot.SdfJoin.Round.intersect(std.f32.max(outer, inner), slab, mix(0.034, 0.067, f.shell))
+    }
     if f.holes == 0.0 { return plates }
     // Keep a solid rim. Reject drills whose mouths would clip a bevel and
     // leave a sliver floating outside the plate as the bore grows.
@@ -70,11 +83,10 @@ priv fn cut(f: Form, p: bloodshot.V3, radius: f32) -> f32 {
 // Leave a pipe along each intersection of a plate's midplane with the
 // sphere. The two outermost hoops become the collars of a twisted spindle.
 priv fn hoops(f: Form, p: bloodshot.V3, radius: f32) -> f32 {
+    if f.shell < 1.0 { return cut(f, p, radius) }
     let (y, _) = bloodshot.sdf_mod_interval1(p.y, 0.34, -2.0, 2.0)
     let wall = mix(p.length() - 0.882, radius - 0.67, f.wind)
-    let globe = bloodshot.sdf_pipe(wall, y, 0.067)
-    if f.shell < 1.0 { return mix(cut(f, p, radius), globe, f.shell) }
-    globe
+    bloodshot.sdf_pipe(wall, y, 0.067)
 }
 
 // A rib stands upright, then pivots out of the spindle to become one blade.
@@ -89,15 +101,12 @@ priv fn petal(f: Form, p: bloodshot.V3, radius: f32) -> f32 {
     let span = mix(0.92 - 0.31*f.wind, 0.39 - 0.17*f.aperture, f.bloom) * (1.0 - f.beads)
     let along = std.f32.max(0.0, std.f32.abs(spine.y) - span)
     let width = mix(0.052 + 0.081*f.wind, f.drop_radius, f.beads)
-    let blade = v(spine.x * (1.0 + 0.64*f.bloom*(1.0 - f.beads)), along, q.y).length() - width
-    // Grow the meridians down from the upper pole, rather than flashing on at once.
-    blade + 0.19*ui.clamp01(1.35 - 1.8*f.weave - 0.43*p.y)
+    v(spine.x * (1.0 + 0.64*f.bloom*(1.0 - f.beads)), along, q.y).length() - width
 }
 
 impl bloodshot.SdfField for Form {
     fn dist(f: Form, p: bloodshot.V3) -> f32 {
         let radius = std.f32.hypot(p.x, p.z)
-        if f.shell == 0.0 { return cut(f, p, radius) }
         if f.weave == 0.0 { return hoops(f, p, radius) }
         let blade = petal(f, p, radius)
         if f.release < 1.0 {
@@ -107,6 +116,13 @@ impl bloodshot.SdfField for Form {
             let retract = mix(f.release, f.wind, inner)
             let reach = 0.45 + 0.35*(1.0 - f.weave) - 0.6*retract
             let arc = bloodshot.sdf_smax_quad(hoops(f, p, radius), blade - reach, 0.055)
+            if f.weave < 1.0 {
+                // Grow from the upper hoop at full thickness. A thinner rib
+                // can pass between grid samples and appear as separate dots.
+                let front = std.f32.hypot(radius - 0.562, p.y - 0.68) - 1.9*f.weave
+                let rib = bloodshot.SdfJoin.Round.intersect(blade, front, 0.042)
+                return bloodshot.sdf_smin_quad(arc, rib, 0.078)
+            }
             return bloodshot.sdf_smin_quad(arc, blade, 0.078)
         }
         if f.pool == 0.0 { return blade }
