@@ -1,0 +1,183 @@
+/// Y-up hg-ast fields, centered unless noted. Use `sdf_round_box(p, half, 0.0)`
+/// for the exact box, `sdf_capsule(p, a, b, 0.0)` for a line segment and
+/// `sdf_torus(p, radius, 0.0)` for a circle line in the XZ plane.
+namespace bloodshot
+
+/// Plane with unit normal `normal`; the signed value at the origin is `offset`.
+pub fn sdf_plane(p: V3, normal: V3, offset: f32) -> f32 {
+    p.dot(normal) + offset
+}
+
+/// Maximum face distance, a lower bound outside the box's edges and corners.
+pub fn sdf_box_cheap(p: V3, half: V3) -> f32 {
+    sdf_vmax3(p.abs().sub(half))
+}
+
+/// Signed distance to the quadrant x <= 0, y <= 0.
+pub fn sdf_corner(p: Point2) -> f32 {
+    if p.x > 0.0 && p.y > 0.0 { std.f32.hypot(p.x, p.y) } else { sdf_vmax2(p) }
+}
+
+/// Exact rectangle distance, including the exterior corners.
+pub fn sdf_box2(p: Point2, half: Point2) -> f32 {
+    sdf_corner(pt2(std.f32.abs(p.x) - half.x, std.f32.abs(p.y) - half.y))
+}
+
+/// Rectangle bound using only the two nearest face planes.
+pub fn sdf_box2_cheap(p: Point2, half: Point2) -> f32 {
+    sdf_max(std.f32.abs(p.x) - half.x, std.f32.abs(p.y) - half.y)
+}
+
+/// Y-axis cylinder bound. Unlike `sdf_cylinder`, this takes the maximum
+/// rather than the Euclidean distance beyond the rim.
+pub fn sdf_cylinder_cheap(p: V3, r: f32, half_height: f32) -> f32 {
+    sdf_max(std.f32.hypot(p.x, p.z) - r, std.f32.abs(p.y) - half_height)
+}
+
+/// Upright capsule with cap centers at y = ±half_height.
+pub fn sdf_capsule_y(p: V3, r: f32, half_height: f32) -> f32 {
+    sdf_sphere(v3(p.x, sdf_max(std.f32.abs(p.y) - half_height, 0.0), p.z), r)
+}
+
+/// Unsigned distance to a filled, zero-thickness disc in the XZ plane.
+pub fn sdf_disc(p: V3, r: f32) -> f32 {
+    let radial = std.f32.hypot(p.x, p.z) - r
+    if radial <= 0.0 { std.f32.abs(p.y) } else { std.f32.hypot(radial, p.y) }
+}
+
+/// Hexagonal prism bound. Following hg-ast's naming, h.x is the distance
+/// to the flat face on +Z in this variant; h.y is the half-height.
+pub fn sdf_hexagon_circumcircle(p: V3, h: Point2) -> f32 {
+    let q = p.abs()
+    let side = sdf_max(q.x * 0.866025404 + q.z * 0.5, q.z)
+    sdf_max(q.y - h.y, side - h.x)
+}
+
+/// hg-ast's incircle variant: h.x reaches the +X vertex, h.y is the half-height.
+pub fn sdf_hexagon_incircle(p: V3, h: Point2) -> f32 {
+    sdf_hexagon_circumcircle(p, pt2(h.x * 0.866025404, h.y))
+}
+
+/// Exact cone from the disc at y = 0 to the tip at y = height. Nonnegative
+/// sizes; a zero height gives a disc and a zero radius gives a line segment.
+pub fn sdf_cone(p: V3, radius: f32, height: f32) -> f32 {
+    if height == 0.0 { return sdf_disc(p, radius) }
+    let x = std.f32.hypot(p.x, p.z)
+    let y = p.y - height
+    let slant = std.f32.hypot(height, radius)
+    let projected = (x * radius - y * height) / slant
+    if p.y > height && projected < 0.0 { return std.f32.hypot(x, y) }
+    if x > radius && projected > slant { return std.f32.hypot(x - radius, p.y) }
+    sdf_max((x * height + y * radius) / slant, -p.y)
+}
+
+/// Unit directions of the Akleman–Chen generalized distance functions in
+/// hg-ast order. Indices outside 0..18 return the zero vector.
+pub fn sdf_gdf_vector(i: u64) -> V3 {
+    let d = 0.577350269f32
+    // Normalized (1, phi + 1) and (1, phi) pairs.
+    let a = 0.356822090f32
+    let b = 0.934172359f32
+    let c = 0.525731112f32
+    let f = 0.850650808f32
+    match i {
+        0 => v3(1.0, 0.0, 0.0)
+        1 => v3(0.0, 1.0, 0.0)
+        2 => v3(0.0, 0.0, 1.0)
+        3 => v3(d, d, d)
+        4 => v3(-d, d, d)
+        5 => v3(d, -d, d)
+        6 => v3(d, d, -d)
+        7 => v3(0.0, a, b)
+        8 => v3(0.0, -a, b)
+        9 => v3(b, 0.0, a)
+        10 => v3(-b, 0.0, a)
+        11 => v3(a, b, 0.0)
+        12 => v3(-a, b, 0.0)
+        13 => v3(0.0, f, c)
+        14 => v3(0.0, -f, c)
+        15 => v3(c, 0.0, f)
+        16 => v3(-c, 0.0, f)
+        17 => v3(f, c, 0.0)
+        18 => v3(-f, c, 0.0)
+        _ => v3(0.0, 0.0, 0.0)
+    }
+}
+
+/// Lobed ball, not a distance bound. At the origin use the base sphere's
+/// value since the angular modulation has no unique limit there.
+pub fn sdf_blob(p: V3) -> f32 {
+    let q = p.abs()
+    if q.x < sdf_max(q.y, q.z) { q = v3(q.y, q.z, q.x) }
+    let len = q.length()
+    if len == 0.0 { return -1.5 }
+    let a = sdf_max(q.dot(sdf_gdf_vector(3)), q.dot(sdf_gdf_vector(9)))
+    let b = sdf_max(q.dot(sdf_gdf_vector(17)), q.dot(sdf_gdf_vector(15)))
+    let angle = std.f32.sqrt(1.01 - sdf_max(a, b) / len) * (4.0 * std.f32.PI)
+    len - 1.5 - 0.15 * std.f32.cos(sdf_min(angle, std.f32.PI))
+}
+
+/// Sharp GDF bound, using the inclusive range `first` through `last`
+/// intersected with 0..18. An empty selection returns -r.
+pub fn sdf_gdf(p: V3, r: f32, first: u64, last: u64) -> f32 {
+    let d = 0.0f32
+    let stop = if last >= 18 { 19u64 } else { last + 1 }
+    for i in first..stop {
+        d = sdf_max(d, std.f32.abs(p.dot(sdf_gdf_vector(i))))
+    }
+    d - r
+}
+
+/// Power-norm GDF, not a distance bound. Nonpositive exponents select the
+/// sharp form. Scale before powering to avoid overflow at large exponents.
+pub fn sdf_gdf_exp(p: V3, r: f32, exponent: f32, first: u64, last: u64) -> f32 {
+    let scale = sdf_gdf(p, 0.0, first, last)
+    if scale == 0.0 || exponent <= 0.0 { return scale - r }
+    let sum = 0.0f32
+    let stop = if last >= 18 { 19u64 } else { last + 1 }
+    for i in first..stop {
+        let projection = std.f32.abs(p.dot(sdf_gdf_vector(i)))
+        sum += std.f32.pow(projection / scale, exponent)
+    }
+    scale * std.f32.pow(sum, 1.0 / exponent) - r
+}
+
+/// Octahedral face bound.
+pub fn sdf_octahedron(p: V3, r: f32) -> f32 { sdf_gdf(p, r, 3, 6) }
+
+/// Dodecahedral face bound.
+pub fn sdf_dodecahedron(p: V3, r: f32) -> f32 { sdf_gdf(p, r, 13, 18) }
+
+/// Icosahedral face bound.
+pub fn sdf_icosahedron(p: V3, r: f32) -> f32 { sdf_gdf(p, r, 3, 12) }
+
+/// Truncated octahedral face bound.
+pub fn sdf_truncated_octahedron(p: V3, r: f32) -> f32 { sdf_gdf(p, r, 0, 6) }
+
+/// Truncated icosahedral face bound.
+pub fn sdf_truncated_icosahedron(p: V3, r: f32) -> f32 { sdf_gdf(p, r, 3, 18) }
+
+/// Power-norm octahedron.
+pub fn sdf_octahedron_exp(p: V3, r: f32, exponent: f32) -> f32 {
+    sdf_gdf_exp(p, r, exponent, 3, 6)
+}
+
+/// Power-norm dodecahedron.
+pub fn sdf_dodecahedron_exp(p: V3, r: f32, exponent: f32) -> f32 {
+    sdf_gdf_exp(p, r, exponent, 13, 18)
+}
+
+/// Power-norm icosahedron.
+pub fn sdf_icosahedron_exp(p: V3, r: f32, exponent: f32) -> f32 {
+    sdf_gdf_exp(p, r, exponent, 3, 12)
+}
+
+/// Power-norm truncated octahedron.
+pub fn sdf_truncated_octahedron_exp(p: V3, r: f32, exponent: f32) -> f32 {
+    sdf_gdf_exp(p, r, exponent, 0, 6)
+}
+
+/// Power-norm truncated icosahedron.
+pub fn sdf_truncated_icosahedron_exp(p: V3, r: f32, exponent: f32) -> f32 {
+    sdf_gdf_exp(p, r, exponent, 3, 18)
+}

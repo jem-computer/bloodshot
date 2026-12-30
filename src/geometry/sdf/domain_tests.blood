@@ -1,0 +1,101 @@
+/// Numerical checks for hg-ast coordinate folds and their cell identifiers.
+namespace bloodshot
+
+test "bloodshot.sdf domain: signs never vanish and maxima stay signed" {
+    assert sdf_sgn(-0.0) == 1.0 && sdf_sgn(-0.25) == -1.0
+    let signs = sdf_sgn2(pt2(-2.0, 0.0))
+    assert signs.x == -1.0 && signs.y == 1.0
+    assert sdf_vmax2(pt2(-5.0, -3.0)) == -3.0
+    assert sdf_vmax3(v3(-2.0, -5.0, -1.0)) == -1.0
+}
+
+test "bloodshot.sdf domain: positive rotation is clockwise" {
+    let q = sdf_rotate(pt2(2.0, 1.0), std.f32.PI * 0.5)
+    assert std.f32.abs(q.x - 1.0) < 1.0e-5 && std.f32.abs(q.y + 2.0) < 1.0e-5
+    let d = sdf_rotate45(pt2(1.0, 1.0))
+    assert std.f32.abs(d.x - 1.41421356) < 1.0e-5 && d.y == 0.0
+}
+
+test "bloodshot.sdf domain: half-open cells and negative mirror seams" {
+    let (a, i) = sdf_mod1(-3.125, 2.0)
+    let (b, j) = sdf_mod1(-3.0, 2.0)
+    let (c, k) = sdf_mod1(1.0, 2.0)
+    assert a == 0.875 && i == -2.0
+    assert b == -1.0 && j == -1.0
+    assert c == -1.0 && k == 1.0
+    let (left, l) = sdf_mod_mirror1(-3.125, 2.0)
+    let (right, r) = sdf_mod_mirror1(-2.875, 2.0)
+    assert left == -0.875 && right == left && l == -2.0 && r == -1.0
+}
+
+test "bloodshot.sdf domain: one-sided and bounded cells preserve exterior distances" {
+    let (a, i) = sdf_mod_single1(-5.5, 2.0)
+    let (b, j) = sdf_mod_single1(5.5, 2.0)
+    assert a == -5.5 && i == -3.0 && b == -0.5 && j == 3.0
+    let (low, first) = sdf_mod_interval1(-5.5, 2.0, -1.0, 2.0)
+    let (high, last) = sdf_mod_interval1(5.5, 2.0, -1.0, 2.0)
+    assert low == -3.5 && first == -1.0 && high == 1.5 && last == 2.0
+}
+
+test "bloodshot.sdf domain: polar sectors share an index across the negative X cut" {
+    let (a, i) = sdf_polar(pt2(-2.0, 0.125), 4u32)
+    let (b, j) = sdf_polar(pt2(-2.0, -0.125), 4u32)
+    assert i == 2.0 && j == 2.0
+    assert std.f32.abs(a.x - 2.0) < 1.0e-5 && std.f32.abs(a.y + 0.125) < 1.0e-5
+    assert std.f32.abs(b.x - 2.0) < 1.0e-5 && std.f32.abs(b.y - 0.125) < 1.0e-5
+    let (q, sector) = sdf_polar(pt2(0.0, -2.0), 3u32)
+    assert sector == -1.0 && std.f32.abs(q.x - 1.7320508) < 1.0e-5
+    assert std.f32.abs(q.y - 1.0) < 1.0e-5
+}
+
+test "bloodshot.sdf domain: mirrored grid orders coordinates but not cell indices" {
+    let p = pt2(-1.5, 4.25)
+    let period = pt2(2.0, 2.0)
+    let (a, i) = sdf_mod2(p, period)
+    let (b, j) = sdf_mod_mirror2(p, period)
+    let (c, k) = sdf_mod_grid2(p, period)
+    assert a.x == 0.5 && a.y == 0.25 && i.x == -1.0 && i.y == 2.0
+    assert b.x == 0.5 && b.y == -0.25 && j.x == -1.0 && j.y == 2.0
+    assert c.x == -1.25 && c.y == -0.5 && k.x == -1.0 && k.y == 1.0
+}
+
+test "bloodshot.sdf domain: indexed 3D repetition agrees with sdf_repeat" {
+    let p = v3(-3.0, 7.5, -4.5)
+    let period = v3(2.0, 3.0, 0.0)
+    let (q, cell) = sdf_mod3(p, period)
+    assert q.distance_sq(sdf_repeat(p, period)) == 0.0
+    assert cell.x == -1.0 && cell.y == 3.0 && cell.z == 0.0
+}
+
+test "bloodshot.sdf domain: disabled periods and degenerate polar inputs" {
+    for period in [0.0f32, -1.0f32, std.f32.INFINITY, std.f32.NAN] {
+        let (a, i) = sdf_mod_interval1(5.0, period, 1.0, 2.0)
+        assert a == 5.0 && i == 0.0
+        let (b, j) = sdf_mod_grid2(pt2(-4.0, 0.5), pt2(period, 2.0))
+        assert b.x == -4.0 && b.y == -0.5 && j.x == 0.0 && j.y == 0.0
+    }
+    for count in [0u32, 1u32] {
+        let (q, cell) = sdf_polar(pt2(-2.0, 0.0), count)
+        assert q.x == -2.0 && q.y == 0.0 && cell == 0.0
+    }
+    let (origin, sector) = sdf_polar(pt2(0.0, 0.0), 6u32)
+    assert origin.x == 0.0 && origin.y == 0.0 && sector == 0.0
+}
+
+test "bloodshot.sdf domain: mirrors preserve original signs before diagonal swaps" {
+    let (a, side) = sdf_mirror(-1.25, 2.0)
+    assert a == -0.75 && side == -1.0
+    let (q, signs) = sdf_mirror_octant(pt2(-2.0, 5.0), pt2(1.0, 2.0))
+    assert q.x == 3.0 && q.y == 1.0 && signs.x == -1.0 && signs.y == 1.0
+}
+
+test "bloodshot.sdf domain: plane reflection folds only the negative side" {
+    let p = v3(1.0, -2.0, 3.0)
+    let normal = v3(0.0, 1.0, 0.0)
+    let (q, side) = sdf_reflect(p, normal, -1.0)
+    assert q.x == 1.0 && q.y == 4.0 && q.z == 3.0 && side == -1.0
+    let (again, positive) = sdf_reflect(q, normal, -1.0)
+    assert again.distance_sq(q) == 0.0 && positive == 1.0
+    let (fixed, sign) = sdf_reflect(p, v3(0.0, 0.0, 0.0), -1.0)
+    assert fixed.distance_sq(p) == 0.0 && sign == -1.0
+}

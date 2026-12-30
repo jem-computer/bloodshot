@@ -1,0 +1,104 @@
+/// Geometric checks and independent double-precision hg-ast sample values.
+namespace bloodshot
+
+priv fn check_primitive_distance(actual: f32, expected: f32) {
+    assert std.f32.abs(actual - expected) < 0.00001
+}
+
+test "bloodshot.sdf: face bounds differ from exact corners" {
+    let p = v3(-4.0, 6.0, 0.0)
+    let half = v3(1.0, 2.0, 3.0)
+    check_primitive_distance(sdf_plane(p, v3(0.6, 0.8, 0.0), -3.0), -0.6)
+    check_primitive_distance(sdf_box_cheap(p, half), 4.0)
+    check_primitive_distance(sdf_round_box(p, half, 0.0), 5.0)
+    check_primitive_distance(sdf_box_cheap(v3(0.0, 0.0, -2.75), half), -0.25)
+    check_primitive_distance(sdf_box2_cheap(pt2(-4.0, 6.0), pt2(1.0, 2.0)), 4.0)
+    check_primitive_distance(sdf_box2(pt2(-4.0, 6.0), pt2(1.0, 2.0)), 5.0)
+    check_primitive_distance(sdf_box2(pt2(0.0, -1.5), pt2(1.0, 2.0)), -0.5)
+    check_primitive_distance(sdf_corner(pt2(-2.0, 1.0)), 1.0)
+    check_primitive_distance(sdf_corner(pt2(-2.0, -3.0)), -2.0)
+}
+
+test "bloodshot.sdf: cylinder rim, round caps, circle and filled disc" {
+    let p = v3(3.0, -6.0, 4.0)
+    let a = v3(0.0, -2.0, 0.0)
+    let b = v3(0.0, 2.0, 0.0)
+    check_primitive_distance(sdf_cylinder_cheap(p, 2.0, 2.0), 4.0)
+    check_primitive_distance(sdf_cylinder(p, a, b, 2.0), 5.0)
+    check_primitive_distance(sdf_cylinder_cheap(v3(0.0, 1.0, 0.0), 3.0, 2.0), -1.0)
+    check_primitive_distance(sdf_capsule_y(v3(0.0, -6.0, 3.0), 2.0, 2.0), 3.0)
+    check_primitive_distance(sdf_capsule_y(v3(0.0, 1.0, 1.0), 2.0, 2.0), -1.0)
+    check_primitive_distance(sdf_capsule_y(v3(3.0, 4.0, 0.0), 2.0, 0.0), 3.0)
+    check_primitive_distance(sdf_disc(v3(-3.0, -4.0, 4.0), 2.0), 5.0)
+    check_primitive_distance(sdf_disc(a, 3.0), 2.0)
+    check_primitive_distance(sdf_torus(a, 3.0, 0.0), 3.60555128)
+}
+
+test "bloodshot.sdf: hexagon radius conventions and end planes" {
+    let h = pt2(2.0, 3.0)
+    check_primitive_distance(sdf_hexagon_circumcircle(v3(0.0, 0.0, -2.0), h), 0.0)
+    check_primitive_distance(sdf_hexagon_circumcircle(v3(-2.0, 0.0, 1.0), h), 0.23205081)
+    check_primitive_distance(sdf_hexagon_incircle(v3(-2.0, 0.0, 0.0), h), 0.0)
+    check_primitive_distance(sdf_hexagon_incircle(v3(0.0, 0.0, 1.0), h), -0.73205081)
+    check_primitive_distance(sdf_hexagon_incircle(v3(1.0, -4.0, 0.0), h), 1.0)
+}
+
+test "bloodshot.sdf: cone tip, mantle, base ring and degeneracies" {
+    check_primitive_distance(sdf_cone(v3(0.0, 8.0, -3.0), 3.0, 4.0), 5.0)
+    check_primitive_distance(sdf_cone(v3(6.0, -4.0, 0.0), 3.0, 4.0), 5.0)
+    check_primitive_distance(sdf_cone(v3(1.5, 2.0, 0.0), 3.0, 4.0), 0.0)
+    check_primitive_distance(sdf_cone(v3(0.0, 2.0, 0.0), 3.0, 4.0), -1.2)
+    check_primitive_distance(sdf_cone(v3(1.0, -1.0, 0.0), 3.0, 4.0), 1.0)
+    check_primitive_distance(sdf_cone(v3(1.0, 2.0, 0.0), 3.0, 0.0), 2.0)
+    check_primitive_distance(sdf_cone(v3(1.0, 2.0, 0.0), 0.0, 4.0), 1.0)
+    check_primitive_distance(sdf_cone(v3(3.0, 4.0, 0.0), 0.0, 0.0), 5.0)
+}
+
+test "bloodshot.sdf: blob lobes, cyclic swizzle and finite center" {
+    check_primitive_distance(sdf_blob(v3(0.0, 0.0, 0.0)), -1.5)
+    check_primitive_distance(sdf_blob(v3(1.0, 1.0, 1.0)), 0.18569826)
+    check_primitive_distance(sdf_blob(v3(-1.0, 5.0, -2.0)), 4.10255014)
+    check_primitive_distance(sdf_blob(v3(1.0, 2.0, 3.0)), 2.39165739)
+    check_primitive_distance(sdf_blob(v3(3.0, 2.0, 1.0)), 2.37869360)
+}
+
+test "bloodshot.sdf: all nineteen GDF directions retain order and sign" {
+    let p = v3(2.0, -3.0, 5.0)
+    let projections: [f32; 19] = [
+        2.0, -3.0, 5.0, 2.30940108, 0.0, 5.77350269, -3.46410162,
+        3.60039553, 5.74132806, 3.65245517, -0.08423427, -2.08887290, -3.51616126,
+        0.07670314, 5.18060799, 5.30471627, 3.20179182, 0.12410828, -3.27849495
+    ]
+    for i in 0..19 {
+        let direction = sdf_gdf_vector(i)
+        check_primitive_distance(direction.length(), 1.0)
+        check_primitive_distance(direction.dot(p), projections[i])
+    }
+    check_primitive_distance(sdf_gdf_vector(19).length(), 0.0)
+}
+
+test "bloodshot.sdf: inclusive GDF ranges, empty fields and scaled powers" {
+    let p = v3(3.0, -4.0, 12.0)
+    check_primitive_distance(sdf_gdf(p, 1.0, 1, 1), 3.0)
+    check_primitive_distance(sdf_gdf(p, 1.0, 4, 2), -1.0)
+    check_primitive_distance(sdf_gdf_exp(p, 1.0, 2.0, 0, 2), 12.0)
+    check_primitive_distance(sdf_gdf_exp(p, 1.0, 0.0, 0, 2), 11.0)
+    check_primitive_distance(sdf_gdf_exp(p, 1.0, 128.0, 0, 2), 11.0)
+    check_primitive_distance(sdf_gdf_exp(p, 1.0, 2.0, 19, 99), -1.0)
+    check_primitive_distance(sdf_gdf_exp(v3(0.0, 0.0, 0.0), 2.0, 3.0, 0, 18), -2.0)
+}
+
+test "bloodshot.sdf: sharp and fractional power polyhedra" {
+    let p = v3(2.0, -3.0, 5.0)
+    let x = v3(1.0, 0.0, 0.0)
+    check_primitive_distance(sdf_octahedron(x, 1.0), -0.42264973)
+    check_primitive_distance(sdf_dodecahedron(p, 1.5), 3.80471627)
+    check_primitive_distance(sdf_icosahedron(x, 1.0), -0.06582764)
+    check_primitive_distance(sdf_truncated_octahedron(x, 1.0), 0.0)
+    check_primitive_distance(sdf_truncated_icosahedron(v3(1.0, 0.0, 2.0), 1.0), 1.22703273)
+    check_primitive_distance(sdf_octahedron_exp(p, 1.5, 3.5), 4.59348153)
+    check_primitive_distance(sdf_dodecahedron_exp(p, 1.5, 3.5), 5.21058288)
+    check_primitive_distance(sdf_icosahedron_exp(p, 1.5, 3.5), 6.23713397)
+    check_primitive_distance(sdf_truncated_octahedron_exp(p, 1.5, 3.5), 5.47476826)
+    check_primitive_distance(sdf_truncated_icosahedron_exp(p, 1.5, 3.5), 7.36113770)
+}

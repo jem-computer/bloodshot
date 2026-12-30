@@ -1,0 +1,60 @@
+namespace bloodshot
+
+test "bloodshot.sdf: a circular fillet and a flat bevel differ at the same point" {
+    let round = SdfJoin.Round
+    let bevel = SdfJoin.Chamfer
+    // 0.6, 0.8 lies on the unit quarter-circle, behind the 45-degree plane.
+    assert std.f32.abs(round.union(0.4, 0.2, 1.0)) < 1.0e-6
+    assert std.f32.abs(bevel.union(0.4, 0.2, 1.0) + 0.28284271) < 1.0e-6
+    assert std.f32.abs(bevel.intersect(-0.4, -0.2, 1.0) - 0.28284271) < 1.0e-6
+    assert std.f32.abs(round.subtract(-0.4, 0.2, 1.0)) < 1.0e-6
+    assert round.union(-0.4, -0.2, 0.0) == -0.4
+    assert bevel.subtract(0.2, -0.5, -1.0) == 0.5
+}
+
+test "bloodshot.sdf: Mercury columns stagger odd counts and shift the centers for cuts" {
+    // hg-ast combination.ts, r=1. Asymmetric samples inside the profile cutoff.
+    let odd = SdfJoin.Columns { count: 3 }
+    let even = SdfJoin.Columns { count: 4 }
+    assert std.f32.abs(odd.union(0.24, 0.41, 1.0) + 0.07481179) < 1.0e-6
+    assert std.f32.abs(even.union(0.24, 0.41, 1.0) + 0.06849088) < 1.0e-6
+    assert std.f32.abs(odd.subtract(-0.24, 0.41, 1.0) - 0.18738847) < 1.0e-6
+    assert std.f32.abs(even.intersect(-0.24, -0.41, 1.0) - 0.19807136) < 1.0e-6
+    assert odd.union(1.0, 0.4, 1.0) == 0.4
+    let empty = SdfJoin.Columns { count: 0 }
+    assert empty.subtract(-0.24, 0.41, 1.0) == -0.24
+}
+
+test "bloodshot.sdf: stairs wrap negative phases, recesses and ridges keep their sides" {
+    let steps = SdfJoin.Stairs { count: 4 }
+    // Step 0.25: the phase -0.83 wraps to +0.17, placing the tread at b - 0.5.
+    assert std.f32.abs(steps.union(0.24, 0.41, 1.0) + 0.09) < 1.0e-6
+    assert std.f32.abs(steps.subtract(-0.24, 0.41, 1.0) - 0.09) < 1.0e-6
+    assert std.f32.abs(sdf_pipe(0.3, -0.4, 0.2) - 0.3) < 1.0e-6
+    assert std.f32.abs(sdf_engrave(-0.1, -0.2, 0.5) - 0.14142136) < 1.0e-6
+    assert sdf_groove(-0.2, 0.1, 0.5, 0.25) == 0.15
+    assert sdf_tongue(0.2, -0.1, 0.5, 0.25) == -0.15
+    assert sdf_groove(-0.2, 0.6, 0.5, 0.25) == -0.2
+    assert sdf_tongue(0.2, -0.6, 0.5, 0.25) == 0.2
+}
+
+@derive(Copy)
+priv struct BeveledPrism {}
+
+impl SdfField for BeveledPrism {
+    fn dist(_f: BeveledPrism, p: V3) -> f32 {
+        let side = sdf_box2(pt2(p.x, p.z), pt2(0.41, 0.53))
+        SdfJoin.Chamfer.intersect(side, std.f32.abs(p.y) - 0.32, 0.09)
+    }
+}
+
+test "bloodshot.sdf: culling preserves the full profiled surface across brick seams" {
+    let grid = SdfGrid {
+        min: v3(-1.0, -1.0, -1.0), max: v3(1.0, 1.0, 1.0)
+        nx: 48, ny: 48, nz: 48, lipschitz: 1.0
+    }
+    let sparse = sdf_mesh_field(BeveledPrism {}, grid)?
+    let dense = sdf_mesh_field(BeveledPrism {}, SdfGrid { lipschitz: 0.0, ..grid })?
+    assert sparse.stats.tris > 0 && sparse.stats.active_bricks < dense.stats.active_bricks
+    sdf_v2_assert_bit_eq(sparse.mesh, dense.mesh)
+}

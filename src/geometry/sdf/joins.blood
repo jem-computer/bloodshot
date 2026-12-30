@@ -1,0 +1,88 @@
+/// Edge profiles adapted from Mercury's hg_sdf via hg-ast (see THIRD-PARTY-NOTICES.md).
+/// Treat two distances as local coordinates. Profiles have their intended dimensions
+/// when the input gradients are perpendicular. For unbounded slopes or discontinuous
+/// column cutoffs use SdfGrid.lipschitz = 0 to avoid skipping surface bricks.
+namespace bloodshot
+
+/// A profile for the seam between two solids. A non-positive radius or zero count
+/// selects the corresponding hard boolean. Stairs and columns have count - 1 repeats.
+@derive(Copy)
+pub enum SdfJoin {
+    Chamfer
+    Round
+    Columns { count: u32 }
+    Stairs { count: u32 }
+}
+
+priv const DIAGONAL_SCALE: f32 = 0.7071067811865476
+
+// Mercury offsets the column centers differently on a cut than on a union.
+priv fn column_profile(a: f32, b: f32, r: f32, count: u32, cut: bool) -> f32 {
+    let base = sdf_min(a, b)
+    if count == 0 || a >= r || b >= r { return base }
+    let radius = r / (1.0 + (count - 1).to_f32() * (2.0 * DIAGONAL_SCALE))
+    let p = sdf_rotate45(pt2(a, b))
+    let offset = if cut { -radius } else { 2.0 * radius }
+    let x = p.x + (offset - r) * DIAGONAL_SCALE
+    let y = p.y
+    if cut { y += radius }
+    if count % 2 == 1 { y += radius }
+    y = sdf_repeat_axis(y, 2.0 * radius)
+    let circle = sdf_pipe(x, y, radius)
+    sdf_min(base, if cut { sdf_max(-circle, x) } else { sdf_min(circle, x) })
+}
+
+/// Join the interiors of a and b with the selected edge profile of radius r.
+pub fn SdfJoin.union(profile: SdfJoin, a: f32, b: f32, r: f32) -> f32 {
+    let base = sdf_min(a, b)
+    if r <= 0.0 { return base }
+    match profile {
+        .Chamfer => sdf_min(base, (a + b - r) * DIAGONAL_SCALE)
+        .Round => {
+            let x = sdf_max(r - a, 0.0)
+            let y = sdf_max(r - b, 0.0)
+            sdf_max(r, base) - std.f32.sqrt(x*x + y*y)
+        }
+        .Columns { count } => column_profile(a, b, r, count, false)
+        .Stairs { count } => {
+            if count == 0 { return base }
+            let step = r / count.to_f32()
+            let u = b - r
+            let wave = sdf_repeat_axis(u - a, 2.0 * step)
+            sdf_min(base, 0.5 * (u + a + std.f32.abs(wave)))
+        }
+    }
+}
+
+/// Cut b out of a, profiling the newly exposed edge.
+pub fn SdfJoin.subtract(profile: SdfJoin, a: f32, b: f32, r: f32) -> f32 {
+    if r > 0.0 {
+        if profile is .Columns { count } { return -column_profile(-a, b, r, count, true) }
+    }
+    -profile.union(-a, b, r)
+}
+
+/// Keep only the shared interior, profiling the edge where the surfaces meet.
+pub fn SdfJoin.intersect(profile: SdfJoin, a: f32, b: f32, r: f32) -> f32 {
+    profile.subtract(a, -b, r)
+}
+
+/// Tube along the intersection, without either original solid.
+pub fn sdf_pipe(a: f32, b: f32, radius: f32) -> f32 {
+    std.f32.sqrt(a*a + b*b) - radius
+}
+
+/// Cut a V into a along the zero contour of b.
+pub fn sdf_engrave(a: f32, b: f32, radius: f32) -> f32 {
+    sdf_max(a, (a + radius - std.f32.abs(b)) * DIAGONAL_SCALE)
+}
+
+/// Rectangular recess in a, centered on b = 0.
+pub fn sdf_groove(a: f32, b: f32, depth: f32, half_width: f32) -> f32 {
+    sdf_max(a, sdf_min(a + depth, half_width - std.f32.abs(b)))
+}
+
+/// Rectangular ridge on a, centered on b = 0.
+pub fn sdf_tongue(a: f32, b: f32, height: f32, half_width: f32) -> f32 {
+    sdf_min(a, sdf_max(a - height, std.f32.abs(b) - half_width))
+}

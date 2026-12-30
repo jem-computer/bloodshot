@@ -1,0 +1,134 @@
+/// Pure hg-ast domain folds. In place of an inout argument, return the local
+/// coordinate first and the original cell index or side second. A nonpositive
+/// or nonfinite period disables repetition on that axis (cell zero).
+namespace bloodshot
+
+/// Nonzero sign: both signed zeros belong to the positive side.
+@inline
+pub fn sdf_sgn(x: f32) -> f32 { if x < 0.0 { -1.0 } else { 1.0 } }
+
+/// Nonzero sign on each axis.
+@inline
+pub fn sdf_sgn2(p: Point2) -> Point2 { pt2(sdf_sgn(p.x), sdf_sgn(p.y)) }
+
+/// Largest signed component, not the largest magnitude.
+@inline
+pub fn sdf_vmax2(p: Point2) -> f32 { sdf_max(p.x, p.y) }
+
+/// Largest signed component, not the largest magnitude.
+@inline
+pub fn sdf_vmax3(p: V3) -> f32 { sdf_max(sdf_max(p.x, p.y), p.z) }
+
+/// Rotate the sample clockwise in Cartesian coordinates by `angle` radians.
+@inline
+pub fn sdf_rotate(p: Point2, angle: f32) -> Point2 {
+    let c = std.f32.cos(angle)
+    let s = std.f32.sin(angle)
+    pt2(c * p.x + s * p.y, c * p.y - s * p.x)
+}
+
+/// Clockwise quarter of a half-turn, without trigonometry.
+@inline
+pub fn sdf_rotate45(p: Point2) -> Point2 {
+    let k = std.f32.sqrt(0.5)
+    pt2((p.x + p.y) * k, (p.y - p.x) * k)
+}
+
+/// Center each cell on `cell * period`; the left edge belongs to the cell.
+@inline
+pub fn sdf_mod1(p: f32, period: f32) -> (f32, f32) {
+    if !sdf_pos(period) { return (p, 0.0f32) }
+    let cell = std.f32.floor(p / period + 0.5)
+    (p - period * cell, cell)
+}
+
+/// Reverse even cells, including cell zero. Floor keeps negative parity
+/// consistent with GLSL mod rather than a truncating remainder.
+@inline
+pub fn sdf_mod_mirror1(p: f32, period: f32) -> (f32, f32) {
+    if !sdf_pos(period) { return (p, 0.0f32) }
+    let (local, cell) = sdf_mod1(p, period)
+    let parity = cell - 2.0 * std.f32.floor(cell * 0.5)
+    (local * (2.0 * parity - 1.0), cell)
+}
+
+/// Repeat only nonnegative samples, but report the cell on both sides.
+@inline
+pub fn sdf_mod_single1(p: f32, period: f32) -> (f32, f32) {
+    let (local, cell) = sdf_mod1(p, period)
+    if p < 0.0 { (p, cell) } else { (local, cell) }
+}
+
+/// Limit repetition to inclusive cell indices `start` through `stop`.
+/// Outside the interval, measure from the nearest end cell without wrapping.
+pub fn sdf_mod_interval1(p: f32, period: f32, start: f32, stop: f32) -> (f32, f32) {
+    if !sdf_pos(period) { return (p, 0.0f32) }
+    let (_, cell) = sdf_mod1(p, period)
+    let limited = sdf_max(start, sdf_min(cell, stop))
+    (p - period * limited, limited)
+}
+
+/// Fold sectors around +X. Indices increase counterclockwise; the two halves
+/// of a sector across the atan2 cut share a positive index. The origin and
+/// counts below two stay in cell zero.
+pub fn sdf_polar(p: Point2, repetitions: u32) -> (Point2, f32) {
+    if repetitions < 2u32 || (p.x == 0.0 && p.y == 0.0) { return (p, 0.0f32) }
+    let count = repetitions.to_f32()
+    let angle = std.f32.TAU / count
+    let cell = std.f32.floor(std.f32.atan2(p.y, p.x) / angle + 0.5)
+    let index = if std.f32.abs(cell) >= count * 0.5 { std.f32.abs(cell) } else { cell }
+    (sdf_rotate(p, cell * angle), index)
+}
+
+/// Repeat two independent axes and return their signed cell indices.
+pub fn sdf_mod2(p: Point2, period: Point2) -> (Point2, Point2) {
+    let (x, i) = sdf_mod1(p.x, period.x)
+    let (y, j) = sdf_mod1(p.y, period.y)
+    (pt2(x, y), pt2(i, j))
+}
+
+/// Mirror alternate cells on each axis independently.
+pub fn sdf_mod_mirror2(p: Point2, period: Point2) -> (Point2, Point2) {
+    let (x, i) = sdf_mod_mirror1(p.x, period.x)
+    let (y, j) = sdf_mod_mirror1(p.y, period.y)
+    (pt2(x, y), pt2(i, j))
+}
+
+/// Fold mirrored cells at the diagonal (x <= y), grouping indices in pairs.
+/// Without two valid axes, use the independent mirror folds alone.
+pub fn sdf_mod_grid2(p: Point2, period: Point2) -> (Point2, Point2) {
+    let (q, cell) = sdf_mod_mirror2(p, period)
+    if !sdf_pos(period.x) || !sdf_pos(period.y) { return (q, cell) }
+    let x = q.x - period.x * 0.5
+    let y = q.y - period.y * 0.5
+    let index = pt2(std.f32.floor(cell.x * 0.5), std.f32.floor(cell.y * 0.5))
+    (pt2(sdf_min(x, y), sdf_max(x, y)), index)
+}
+
+/// Like `sdf_repeat`, also returning the signed 3D cell index.
+pub fn sdf_mod3(p: V3, period: V3) -> (V3, V3) {
+    let (x, i) = sdf_mod1(p.x, period.x)
+    let (y, j) = sdf_mod1(p.y, period.y)
+    let (z, k) = sdf_mod1(p.z, period.z)
+    (v3(x, y, z), v3(i, j, k))
+}
+
+/// Fold at zero and subtract `distance`, retaining the original side.
+pub fn sdf_mirror(p: f32, distance: f32) -> (f32, f32) {
+    (std.f32.abs(p) - distance, sdf_sgn(p))
+}
+
+/// Fold both axes, offset, then order x >= y. Signs stay in input order.
+pub fn sdf_mirror_octant(p: Point2, distance: Point2) -> (Point2, Point2) {
+    let x = std.f32.abs(p.x) - distance.x
+    let y = std.f32.abs(p.y) - distance.y
+    (pt2(sdf_max(x, y), sdf_min(x, y)), sdf_sgn2(p))
+}
+
+/// Reflect negative samples at `dot(p, normal) + offset = 0`. Supply a unit
+/// normal. A zero normal leaves the sample unchanged and reports the offset sign.
+pub fn sdf_reflect(p: V3, normal: V3, offset: f32) -> (V3, f32) {
+    let t = p.dot(normal) + offset
+    let q = if t < 0.0 { p.sub(normal.mul(2.0 * t)) } else { p }
+    (q, sdf_sgn(t))
+}

@@ -1,0 +1,196 @@
+/// Escapement. The bronze dial turns one sector as the camera clears the rim.
+/// Mesh both fields once; each shutter sample then needs only rigid transforms.
+namespace bloodshot.escapement
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+@derive(Copy)
+priv enum Pattern { Slots, Dots, Windows, Diamonds, Honeycomb, Flutes }
+
+@derive(Copy)
+priv struct Dial { priv pattern: Pattern, priv edge: bloodshot.SdfJoin }
+
+priv fn perforation(q: bloodshot.Point2, inner: f32) -> bloodshot.V3 {
+    let (x, _) = bloodshot.sdf_mod_interval1(1.09 - q.x, 0.165, 0.0, if inner < 0.6 { 3.0 } else { 2.0 })
+    v(x, 0.0, q.y)
+}
+
+// Work in one sector. The tool extends through the whole slab in Y.
+priv fn opening(pattern: Pattern, q: bloodshot.Point2, inner: f32) -> f32 {
+    let center = (inner + 1.09) * 0.5
+    let half = (1.09 - inner) * 0.5
+    let local = bloodshot.pt2(q.x - center, q.y)
+    match pattern {
+        .Slots => bloodshot.sdf_capsule_y(v(q.y, local.x, 0.0), 0.055, half)
+        .Windows => bloodshot.sdf_box2(local, bloodshot.pt2(half, 0.06))
+        .Flutes => {
+            let (side, _) = bloodshot.sdf_mirror(q.y, 0.044)
+            bloodshot.sdf_box2_cheap(bloodshot.pt2(local.x, side), bloodshot.pt2(half, 0.023))
+        }
+        .Dots => bloodshot.sdf_cylinder_cheap(perforation(q, inner), 0.05, 0.3)
+        .Diamonds => {
+            let (cell, _) = bloodshot.sdf_mod2(local, bloodshot.pt2(0.152, 0.0))
+            let (folded, _) = bloodshot.sdf_mirror_octant(cell, bloodshot.pt2(0.0, 0.0))
+            std.f32.max((folded.x + folded.y - 0.062) * 0.70710678, std.f32.abs(local.x) - half)
+        }
+        .Honeycomb => bloodshot.sdf_hexagon_incircle(perforation(q, inner), bloodshot.pt2(0.065, 0.3))
+    }
+}
+
+impl bloodshot.SdfField for Dial {
+    fn dist(dial: Dial, p: bloodshot.V3) -> f32 {
+        let radial = std.f32.hypot(p.x, p.z)
+        let rim = bloodshot.SdfJoin.Chamfer.intersect(radial - 1.34, std.f32.abs(p.y) - 0.14, 0.048)
+        let (q, sector) = bloodshot.sdf_polar(bloodshot.pt2(p.x, p.z), 24)
+        // Every third opening extends toward the hub, like an hour mark.
+        let inner = if std.f32.abs(sector).to_u32() % 3 == 0 { 0.56f32 } else { 0.72f32 }
+        let hole = opening(dial.pattern, q, inner)
+        let pierced = dial.edge.subtract(rim, hole, 0.021)
+        let line = bloodshot.sdf_engrave(pierced, radial - 1.218, 0.026)
+        let scored = bloodshot.sdf_groove(line, radial - 1.27, 0.017, 0.013)
+        bloodshot.sdf_tongue(scored, radial - 0.432, 0.05, 0.036)
+    }
+}
+
+@derive(Copy)
+priv enum Cut { Octa, Dodeca, Icosa, TruncatedOcta, TruncatedIcosa, Cabochon, Rose, Cushion, Blob }
+
+@derive(Copy)
+priv struct Stone { priv cut: Cut, priv soft: bool }
+
+impl bloodshot.SdfField for Stone {
+    fn dist(stone: Stone, p: bloodshot.V3) -> f32 {
+        match stone.cut {
+            .Octa => if stone.soft { bloodshot.sdf_octahedron_exp(p, 0.25, 8.0) } else { bloodshot.sdf_octahedron(p, 0.215) }
+            .Dodeca => if stone.soft { bloodshot.sdf_dodecahedron_exp(p, 0.33, 8.0) } else { bloodshot.sdf_dodecahedron(p, 0.30) }
+            .Icosa => if stone.soft { bloodshot.sdf_icosahedron_exp(p, 0.35, 8.0) } else { bloodshot.sdf_icosahedron(p, 0.30) }
+            .TruncatedOcta => if stone.soft { bloodshot.sdf_truncated_octahedron_exp(p, 0.32, 8.0) } else { bloodshot.sdf_truncated_octahedron(p, 0.29) }
+            .TruncatedIcosa => if stone.soft { bloodshot.sdf_truncated_icosahedron_exp(p, 0.38, 8.0) } else { bloodshot.sdf_truncated_icosahedron(p, 0.35) }
+            .Cabochon => bloodshot.sdf_disc(p, 0.125) - 0.23
+            .Rose => {
+                let crown = bloodshot.sdf_cone(p.add(v(0.0, 0.06, 0.0)), 0.42, 0.39)
+                let table = bloodshot.sdf_plane(p, v(0.0, 1.0, 0.0), -0.24)
+                std.f32.max(table, std.f32.max(crown, bloodshot.sdf_hexagon_circumcircle(p, bloodshot.pt2(0.31, 0.3))))
+            }
+            .Cushion => bloodshot.SdfJoin.Round.intersect(bloodshot.sdf_sphere(p, 0.375), bloodshot.sdf_box_cheap(p, v(0.31, 0.29, 0.31)), 0.06)
+            .Blob => bloodshot.sdf_blob(p.mul(4.5)) / 4.5
+        }
+    }
+}
+
+@derive(Copy)
+priv struct Watch {
+    priv dial: bloodshot.MeshId
+    priv stone: bloodshot.MeshId
+    priv sweep: bloodshot.MeshId
+    priv card: bloodshot.MeshId
+}
+
+priv fn camera(t: f32) -> bloodshot.Camera3D {
+    let u = bloodshot.ease_at(bloodshot.Ease.Bezier { x1: 0.32, y1: 0.0, x2: 0.24, y2: 1.0 }, ui.clamp01(t / 2.0))
+    let eye = v(-1.15 + 1.95*u, 1.52 + 4.3*u, 3.55 - 1.96*u + 1.03*std.f32.sin(std.f32.PI*u))
+    let aim = v(0.0, 0.29, 0.16*(1.0 - u))
+    bloodshot.Camera3D.photograph(eye, aim, eye.distance(aim), 0.24, 0.46, 8.0)
+}
+
+priv fn turn(t: f32) -> bloodshot.Transform3D {
+    let u = bloodshot.ease_at(bloodshot.Ease.snap(), ui.clamp01((t - 0.82) / 0.65))
+    bloodshot.Transform3D.at(v(0.0, 0.193, 0.0)).yaw(u * std.f32.TAU / 24.0)
+}
+
+impl bloodshot.Painter for Watch {
+    fn draw(w: Watch, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
+        view.stack("escapement", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let t = bloodshot.secs(sample.t_ns)
+            let end = t + stage.shutter_s
+            stage.scene3d.begin_shutter(camera(t), camera(end), bloodshot.Trace3D {
+                spp: 32, bounces: 4, denoise_passes: 3, sample_key: .Some(127u64)
+                environment: v(0.075, 0.085, 0.11), exposure: 1.2
+            })
+            stage.scene3d.moving_instance(w.dial, turn(t), turn(end), bloodshot.Material3D {
+                albedo: v(0.82, 0.42, 0.16), metallic: 1.0, roughness: 0.26
+            })
+            let center = v(0.0, 0.34, 0.0)
+            stage.scene3d.instance(w.stone, bloodshot.Transform3D.at(center), bloodshot.Material3D {
+                albedo: v(0.012, 0.26, 0.24), roughness: 0.24, clearcoat: 0.62, coat_roughness: 0.13
+            })
+            stage.scene3d.instance(w.sweep, bloodshot.Transform3D {}, bloodshot.Material3D {
+                albedo: v(0.018, 0.026, 0.044), roughness: 0.56
+            })
+            let up = v(0.0, 1.0, 0.0)
+            stage.scene3d.area_light(w.card, v(-2.7, 4.1, 1.6), center, up, 2.7, 3.7, v(151.0, 138.0, 114.0))
+            stage.scene3d.area_light(w.card, v(1.8, 3.4, -2.6), center, up, 1.1, 4.2, v(110.0, 139.0, 165.0))
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade.studio_neutral())
+        }
+    }
+}
+
+@derive(Copy)
+priv struct Settings { priv dial: Dial, priv stone: Stone }
+
+priv fn controls(mut p: bloodshot.FilmParams) -> Result<Settings, bloodshot.Error> {
+    try {
+        let pattern = match p.choice(bloodshot.ChoiceParam {
+            name: "pattern", domain: .Geo, initial: "slots", help: "Radial perforation pattern"
+            choices: ["slots", "dots", "windows", "diamonds", "honeycomb", "flutes"]
+        })? {
+            "dots" => Pattern.Dots, "windows" => Pattern.Windows, "diamonds" => Pattern.Diamonds
+            "honeycomb" => Pattern.Honeycomb, "flutes" => Pattern.Flutes, _ => Pattern.Slots
+        }
+        let edge = match p.choice(bloodshot.ChoiceParam {
+            name: "edge", domain: .Geo, initial: "round", help: "Profile on each opening"
+            choices: ["round", "chamfer", "stairs", "columns"]
+        })? {
+            "chamfer" => bloodshot.SdfJoin.Chamfer, "stairs" => bloodshot.SdfJoin.Stairs { count: 2 }
+            "columns" => bloodshot.SdfJoin.Columns { count: 2 }, _ => bloodshot.SdfJoin.Round
+        }
+        let cut = match p.choice(bloodshot.ChoiceParam {
+            name: "cut", domain: .Geo, initial: "truncated_icosa", help: "Center stone shape"
+            choices: ["octa", "dodeca", "icosa", "truncated_octa", "truncated_icosa", "cabochon", "rose", "cushion", "blob"]
+        })? {
+            "octa" => Cut.Octa, "dodeca" => Cut.Dodeca, "icosa" => Cut.Icosa
+            "truncated_octa" => Cut.TruncatedOcta, "cabochon" => Cut.Cabochon
+            "rose" => Cut.Rose, "cushion" => Cut.Cushion, "blob" => Cut.Blob, _ => Cut.TruncatedIcosa
+        }
+        let soft = p.boolean(bloodshot.BoolParam {
+            name: "soft", domain: .Geo, initial: false, help: "Use exponent 8 on the five polyhedral cuts"
+        })?
+        .Ok(Settings { dial: Dial { pattern, edge }, stone: Stone { cut, soft } })
+    } catch { e => .Err(e) }
+}
+
+priv fn film(settings: Settings) -> bloodshot.Scene<Watch> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    // Unequal slots can jump at sector boundaries. Sample every brick of this thin slab.
+    let dial = bloodshot.sdf_mesh_field(settings.dial, bloodshot.SdfGrid {
+        min: v(-1.4, -0.24, -1.4), max: v(1.4, 0.24, 1.4), nx: 256, ny: 44, nz: 256, lipschitz: 0.0
+    })?
+    let stone = bloodshot.sdf_mesh_field(settings.stone, bloodshot.SdfGrid {
+        min: v(-0.45, -0.45, -0.45), max: v(0.45, 0.45, 0.45), nx: 64, ny: 64, nz: 64, lipschitz: 0.0
+    })?
+    let watch = Watch {
+        dial: g.add(move dial.mesh), stone: g.add(move stone.mesh)
+        sweep: g.add(bloodshot.Mesh3D.cyclorama(30.0, 10.0, -8.0, 3.6, 12.0)), card: g.add(bloodshot.Mesh3D.panel())
+    }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Rim")
+    seq.seek(bloodshot.ms(820))
+    let _ = seq.beat("Advance")
+    seq.seek(bloodshot.ms(1470))
+    let _ = seq.beat("Lock")
+    seq.seek(bloodshot.ms(2000))
+    bloodshot.Scene<Watch> {
+        title: "Escapement", duration_ns: bloodshot.ms(2000), rig: move watch, geometry: move g
+        spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: []
+    }
+}
+
+priv fn build(settings: Settings) -> Result<bloodshot.Scene<Watch>, bloodshot.Error> {
+    try { .Ok(film(settings)?) } catch { e => .Err(e) }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        bloodshot.run_parametric_cli(std.os.args(), controls, build)
+    }
+}

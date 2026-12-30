@@ -2,6 +2,12 @@
 
 Bloodshot is released under the MIT License (see [LICENSE](LICENSE)). It also includes or derives from the following third-party works.
 
+## Mercury hg_sdf (`src/geometry/sdf/`)
+
+Distance functions, domain operators and intersection profiles adapted from Mercury's
+hg_sdf via [hg-ast](https://github.com/cosmic-computation-laboratory/hg-ast/tree/f12d4c7618ed0ecc204363324708dd52255c8698).
+Copyright (c) 2011-2021 Mercury Demogroup. [MIT License](#mit-license).
+
 ## Bundled Fonts (`assets/fonts/`)
 
 The four fonts under `assets/fonts/` (used by engine unit tests, headless rendering, `tools/frames/`, and example films) are licensed under the **SIL Open Font License, Version 1.1** (reproduced verbatim below).
