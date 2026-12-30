@@ -1,0 +1,229 @@
+/// Metamorphosis. One thirty-second orbit, from a pearl back to the same pearl.
+/// Keep frame numbers absolute even when baking a handful of --stills at a time.
+namespace bloodshot.metamorphosis
+
+priv const RATE: bloodshot.Fps = bloodshot.Fps(24u32)
+priv const DURATION: u64 = 30000000000
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+priv fn rise(t: f32, start: f32, stop: f32) -> f32 {
+    0.5 - 0.5 * std.f32.cos(std.f32.PI * ui.clamp01((t - start) / (stop - start)))
+}
+
+priv fn mix(a: f32, b: f32, u: f32) -> f32 { a + (b - a) * u }
+
+// All clocks are evaluated once per mesh, outside the sampling loop.
+@derive(Copy)
+priv struct Form {
+    priv facets: f32
+    priv split: f32
+    priv holes: f32
+    priv shell: f32
+    priv weave: f32
+    priv wind: f32
+    priv release: f32
+    priv bloom: f32
+    priv aperture: f32
+    priv beads: f32
+    priv pool: f32
+    priv blades: u32
+    priv drop_radius: f32
+}
+
+priv fn pose(t: f32, blades: u32) -> Form {
+    Form {
+        facets: rise(t, 0.0, 3.4), split: rise(t, 3.1, 6.4)
+        holes: rise(t, 5.6, 8.3) - rise(t, 9.0, 11.2), shell: rise(t, 8.8, 12.0)
+        weave: rise(t, 11.4, 13.5), wind: rise(t, 13.4, 16.9)
+        release: rise(t, 15.5, 17.5), bloom: rise(t, 17.4, 21.2)
+        aperture: rise(t, 20.6, 23.0) - rise(t, 23.0, 25.4)
+        beads: rise(t, 24.4, 26.4), pool: rise(t, 26.1, 29.95), blades
+        // Leave at least two coarse grid cells of air between adjacent drops.
+        drop_radius: std.f32.min(0.17, 0.58*std.f32.sin(std.f32.PI / blades.to_f32()) - 0.032)
+    }
+}
+
+// Four parallel saw cuts travel in from the rim. The five plates stay
+// connected until the last sliver of the central spindle disappears.
+priv fn cut(f: Form, p: bloodshot.V3, radius: f32) -> f32 {
+    // A narrow continuous highlight on the bevel instead of a stair-stepped crease.
+    let crystal = bloodshot.sdf_truncated_octahedron_exp(p, 0.775, 28.0)
+    let stone = mix(p.length() - 0.86, crystal, f.facets)
+    if f.split == 0.0 { return stone }
+    let gap = bloodshot.sdf_plane(p.abs(), v(0.0, 1.0, 0.0), -0.34)
+    let saw = std.f32.max(std.f32.abs(std.f32.abs(gap) - 0.17) - 0.057, 1.1 - 1.32*f.split - radius)
+    let plates = bloodshot.SdfJoin.Round.subtract(stone, saw, 0.034)
+    if f.holes == 0.0 { return plates }
+    // Keep a solid rim. Reject drills whose mouths would clip a bevel and
+    // leave a sliver floating outside the plate as the bore grows.
+    let (q, cell) = bloodshot.sdf_mod2(bloodshot.pt2(p.x, p.z), bloodshot.pt2(0.24, 0.24))
+    let (_, layer) = bloodshot.sdf_mod1(std.f32.abs(p.y), 0.34)
+    let edge = std.f32.abs(cell.x) + std.f32.abs(cell.y)
+    if std.f32.max(std.f32.abs(cell.x), std.f32.abs(cell.y)) > 2.0 || edge*0.24 + layer*0.34 > 1.07 {
+        return plates
+    }
+    let bore = std.f32.hypot(q.x, q.y) - (0.123*f.holes - 0.042)
+    bloodshot.SdfJoin.Round.subtract(plates, bore, 0.019*f.holes)
+}
+
+// Leave a pipe along each intersection of a plate's midplane with the
+// sphere. The two outermost hoops become the collars of a twisted spindle.
+priv fn hoops(f: Form, p: bloodshot.V3, radius: f32) -> f32 {
+    let (y, _) = bloodshot.sdf_mod_interval1(p.y, 0.34, -2.0, 2.0)
+    let wall = mix(p.length() - 0.882, radius - 0.67, f.wind)
+    let globe = bloodshot.sdf_pipe(wall, y, 0.067)
+    if f.shell < 1.0 { return mix(cut(f, p, radius), globe, f.shell) }
+    globe
+}
+
+// A rib stands upright, then pivots out of the spindle to become one blade.
+// The twist follows height on the spindle and follows radius on the iris.
+priv fn petal(f: Form, p: bloodshot.V3, radius: f32) -> f32 {
+    let twist = mix(1.38*p.y*f.wind, (radius - 0.5)*(1.3 + f.aperture), f.bloom) * (1.0 - f.beads)
+    let pair = bloodshot.sdf_rotate(bloodshot.pt2(p.x, p.z), twist)
+    let (q, _) = bloodshot.sdf_polar(pair, f.blades)
+    let center = mix(0.67, 0.58 + 0.14*f.aperture, f.bloom)
+    let wall = mix(p.length() - 0.882, mix(radius, q.x, f.beads) - center, f.wind)
+    let spine = bloodshot.sdf_rotate(bloodshot.pt2(wall, p.y), -1.57079633*f.bloom)
+    let span = mix(0.92 - 0.31*f.wind, 0.39 - 0.17*f.aperture, f.bloom) * (1.0 - f.beads)
+    let along = std.f32.max(0.0, std.f32.abs(spine.y) - span)
+    let width = mix(0.052 + 0.081*f.wind, f.drop_radius, f.beads)
+    let blade = v(spine.x * (1.0 + 0.64*f.bloom*(1.0 - f.beads)), along, q.y).length() - width
+    // Grow the meridians down from the upper pole, rather than flashing on at once.
+    blade + 0.19*ui.clamp01(1.35 - 1.8*f.weave - 0.43*p.y)
+}
+
+impl bloodshot.SdfField for Form {
+    fn dist(f: Form, p: bloodshot.V3) -> f32 {
+        let radius = std.f32.hypot(p.x, p.z)
+        if f.shell == 0.0 { return cut(f, p, radius) }
+        if f.weave == 0.0 { return hoops(f, p, radius) }
+        let blade = petal(f, p, radius)
+        if f.release < 1.0 {
+            // Retract full-width arcs into their nearest rib. Thinning a whole
+            // hoop below a cell instead would leave disconnected fragments.
+            let inner = ui.clamp01((0.60 - std.f32.abs(p.y)) * 6.0)
+            let retract = mix(f.release, f.wind, inner)
+            let reach = 0.45 + 0.35*(1.0 - f.weave) - 0.6*retract
+            let arc = bloodshot.sdf_smax_quad(hoops(f, p, radius), blade - reach, 0.055)
+            return bloodshot.sdf_smin_quad(arc, blade, 0.078)
+        }
+        if f.pool == 0.0 { return blade }
+        let core = bloodshot.sdf_sphere(p, 1.05*f.pool - 0.19)
+        bloodshot.sdf_smin_quad(blade, core, 0.09 + 0.32*std.f32.sin(std.f32.PI*f.pool))
+    }
+}
+
+priv struct Orbit {
+    priv meshes: Vec<Option<bloodshot.MeshId>>
+    priv panel: bloodshot.MeshId
+}
+
+priv fn expose(mut s: bloodshot.Scene3D, mesh: bloodshot.MeshId, panel: bloodshot.MeshId, t: f32) {
+    let phase = std.f32.TAU * t / 30.0
+    let iris = rise(t, 16.2, 21.6) - rise(t, 23.6, 28.7)
+    let metal = rise(t, 0.1, 5.6) - rise(t, 22.8, 29.8)
+    let lift = rise(t, 5.3, 8.9) - rise(t, 8.9, 12.6)
+    let angle = 0.38 + 0.25*std.f32.sin(3.0*phase) + 0.85*iris + 0.82*lift
+    let origin = v(0.0, 0.0, 0.0)
+    let up = v(0.0, 1.0, 0.0)
+    let retreat = rise(t, 16.8, 19.5) - rise(t, 19.5, 21.8)
+    let eye = v(0.0, std.f32.sin(angle), std.f32.cos(angle)).mul(5.2 + 0.5*retreat)
+    let camera = bloodshot.Camera3D {
+        eye, target: origin, focus_distance: 5.0 + 0.5*retreat, lens_radius: 0.009
+        fov_y_deg: 25.6 - 1.1*std.f32.sin(2.0*phase) + 2.8*iris, roll_deg: 13.0*std.f32.sin(2.0*phase)
+    }
+    s.begin(camera, bloodshot.Trace3D {
+        spp: 24, bounces: 2, denoise_passes: 3, sample_key: .Some(119u64)
+        environment: v(0.003, 0.004, 0.009), firefly_limit: 6.0
+    })
+    let yaw = 0.1 + 2.0*phase + 0.23*std.f32.sin(3.0*phase)
+    let tint = v(0.82, 0.34, 0.18).lerp(v(0.62, 0.77, 0.92), metal).lerp(v(0.92, 0.56, 0.26), iris)
+    s.instance(mesh, bloodshot.Transform3D {}.yaw(yaw), bloodshot.Material3D {
+        albedo: tint, metallic: 0.22, roughness: 0.41 + 0.055*metal
+    })
+    s.area_light(panel, v(-3.4 + std.f32.sin(phase), 3.2, 1.6), origin, up, 2.5, 4.8, v(235.0, 184.0, 150.0))
+    s.area_light(panel, v(2.8, 1.4, -2.8), origin, up, 1.8, 4.5, v(70.0, 172.0, 310.0))
+    s.area_light(panel, v(0.8, -2.4, 2.3), origin, up, 4.1, 1.6, v(57.0, 15.0, 22.0))
+}
+
+impl bloodshot.Painter for Orbit {
+    fn draw(r: Orbit, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
+        view.stack("pearl", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let frame = ((sample.t_ns * 24 + 500000000) / 1000000000) % 720
+            if r.meshes[frame] is .Some(mesh) {
+                expose(mut stage.scene3d, mesh, r.panel, frame.to_f32() / 24.0)
+            }
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                agx_ocio: true, star_intensity: 0.0, vignette: 0.42, grain: 0.002
+                ambient_rgb: ui.Color.srgb(43u8, 46u8, 73u8, 1.0), ambient_strength: 0.76
+                ambient_u: 0.30, ambient_v: 0.18, ambient_radius: 0.84
+                ..bloodshot.gpu.CinemaGrade.studio_neutral()
+            })
+        }
+    }
+}
+
+priv fn film(opts: bloodshot.FilmCli, cells: u32, blades: u32) -> bloodshot.Scene<Orbit> fails { bloodshot.Error } {
+    let picks = opts.still_frames(RATE, DURATION)?
+    let g = bloodshot.Geometry3D {}
+    let meshes: Vec<Option<bloodshot.MeshId>> = []
+    let grid = bloodshot.SdfGrid {
+        min: v(-1.22, -1.22, -1.22), max: v(1.22, 1.22, 1.22)
+        nx: cells, ny: cells, nz: cells, lipschitz: 0.0
+    }
+    for i in 0u64..720u64 {
+        if picks is .Some(frames) && !frames.contains(i) {
+            meshes.push(.None)
+            continue
+        }
+        let result = bloodshot.sdf_mesh_field(pose(i.to_f32() / 24.0, blades), grid)?
+        meshes.push(.Some(g.add(move result.mesh)))
+    }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Pearl")
+    seq.seek(bloodshot.ms(3400))
+    let _ = seq.beat("Crystal")
+    seq.seek(bloodshot.ms(6400))
+    let _ = seq.beat("Slices")
+    seq.seek(bloodshot.ms(8700))
+    let _ = seq.beat("Lattice")
+    seq.seek(bloodshot.ms(12600))
+    let _ = seq.beat("Skeleton")
+    seq.seek(bloodshot.ms(16500))
+    let _ = seq.beat("Spindle")
+    seq.seek(bloodshot.ms(23000))
+    let _ = seq.beat("Iris")
+    seq.seek(bloodshot.ms(27500))
+    let _ = seq.beat("Coalescence")
+    seq.seek(DURATION)
+    let rig = Orbit { meshes: move meshes, panel: g.add(bloodshot.Mesh3D.panel()) }
+    let spec = bloodshot.CanvasSpec {
+        fps: RATE, width_px: bloodshot.EvenPx(720u32), height_px: bloodshot.EvenPx(720u32)
+        ..bloodshot.CanvasSpec.hd1080p60()
+    }
+    bloodshot.Scene<Orbit> {
+        title: "Metamorphosis", duration_ns: DURATION, spec, rig: move rig, geometry: move g
+        tl: seq.compile_timeline()?, audio: []
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        let p = try { bloodshot.FilmParams.parse(std.os.args())? } catch { u => return cli.report(u) }
+        try {
+            p.apply_cli_overrides()?
+            let blades = p.integer(bloodshot.IntParam {
+                name: "blades", initial: 10, min: 6, max: 14, domain: .Geo, help: "Meridians, iris blades and drops"
+            })?
+            let cells = p.integer(bloodshot.IntParam {
+                name: "cells", initial: 88, min: 80, max: 192, domain: .Geo, help: "Grid resolution per axis; use batches of stills for print"
+            })?
+            let .Some(opts) = p.finish()? else { return 0u8 }
+            bloodshot.run_scene_cli(film(opts, cells.to_u32(), blades.to_u32())?, opts)
+        } catch {
+            e => { std.sys.Stdio.eprintln("Metamorphosis: ${e.detail}"); 1u8 }
+        }
+    }
+}

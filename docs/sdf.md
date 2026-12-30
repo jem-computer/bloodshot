@@ -64,6 +64,23 @@ surface use the same phase, from 0 at frame 0 to 1 at frame 47.
 
 `sectors` accepts 6 through 12. It sets the number of ribs in `flutes` and half the slot count in `dial`.
 
+## Follow one surface through a loop
+
+[Metamorphosis](../src/examples/studies/metamorphosis.blood) uses one 30-second clock at 24 fps.
+Four plane cuts divide a crystal into five plates. `sdf_mod2` repeats a drill across the plates.
+Their edges become pipes, then the ribs of the cage twist and pivot out into an iris.
+`blades` controls the number of ribs, blades and drops together (6–14, default 10).
+
+```sh
+./scripts/bloodshot verify metamorphosis
+./target/metamorphosis --set cells=144 --set blades=10 --stills target/pearl \
+  --at f0,f205,f357,f462,f539,f660,f719 --size 720x720 --scale 1
+```
+
+The full bake keeps 720 meshes in memory. For a finer grid than the default 88 cells per
+axis, use `--stills` in small batches. Each batch bakes only the requested frames and
+uses the same absolute clock. Play frames 0 through 719, then wrap directly to frame 0.
+
 ## Choose a sampling bound before skipping bricks
 
 Keep the surface inside the grid and use several cells across the smallest detail.
